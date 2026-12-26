@@ -18,12 +18,12 @@
 
 Most local 30B+ LLM setups expect a nearly empty 16GB Mac — forcing you to quit Chrome, your IDE, and chat apps just to load a model without OOM or swap thrashing.
 
-**Sparrow** does not need all 16GB of your memory. With a `7424M` memory budget and **96K–256K context** enabled, Sparrow's actual measured peak RAM usage stays at only **5.67–6.64 GB**:
+**Sparrow** does not need all 16GB of your memory. With a `7424M` memory budget and **96K–256K context** enabled, Sparrow's actual measured peak RAM usage stays at only **5.67–6.79 GB** (even at 128K context!):
 
 - **~5.80 GB peak RAM** on short/medium prompts (coding & math reasoning) → **37.2–38.2 tok/s** average decode (**93.4%** expert hit rate).
 - **~6.62 GB peak RAM** at 16K context (96K budget) → **28.2 tok/s** average decode (**28.6 tok/s** peak; **2.30× faster** than stock Splash 1.9.2 under the exact same budget, with **33.2%** of all MoE experts resident!).
 - **~6.64 GB peak RAM** at 32K context (96K budget) → **24.4 tok/s** average decode (**26.8 tok/s** peak; **2.67× faster** than stock Splash 1.9.2).
-- **256K context unlocked** at only **6.41 GB peak RAM** → **27.9 tok/s** average decode (**3,158** resident decode experts).
+- **256K context unlocked** at only **6.41–6.79 GB peak RAM** → **27.9 tok/s** at 16K and **18.45 tok/s** even at **128K context** (`3,158` resident decode experts, 100% needle retrieval).
 - **Only ~6.2–6.6 GB SSD read per 256-token long-context reply** (**93.6%–93.8%** MoE expert cache hit rate, **−83% to −85% less SSD wear** than stock Splash 1.9.2's 38–40 GB/reply).
 - **~1.0 s Cold Restart Resume**: With persistent SSD cache enabled (`--persistent-cache`), restarting Sparrow or unloading the model resumes a 16K session in **1.01 s** instead of re-prefilling for ~50 s.
 
@@ -33,24 +33,42 @@ Because Sparrow stays under ~6 GB peak footprint (and explicitly protects macOS 
 
 ## Benchmarks: Sparrow 1.9.2 vs. Official Splash 1.9.2 (Same Model, Same Budget)
 
-All runs below were measured back-to-back on the exact same **16GB Apple M3 MacBook Air** (macOS 27.0.1, fanless, ~10 GB active system swap with everyday apps open), running the exact same **`Qwen4-35B-A3B` (`AD-IQ2_XS` GGUF) + DFlash2 draft** under identical flags: `--max-memory 7424M --max-context 96K --max-concurrent-requests 1 --language-only` (256 output tokens, `temperature=0`, 100% needle-in-a-haystack pass; 3 runs for Short ~0.7K, 2 runs each for 16K/32K):
+All runs below were measured back-to-back on the exact same **16GB Apple M3 MacBook Air** (macOS 27.0.1, fanless, ~10 GB active system swap with everyday apps open), running the exact same **`Qwen4-35B-A3B` (`AD-IQ2_XS` GGUF) + DFlash2 draft** under identical flags: `--max-memory 7424M --max-concurrent-requests 1 --language-only` (cold prefill with unique nonce, 256 output tokens, `temperature=0`, 100% needle-in-a-haystack pass; 3 runs for ~0.7K, 2 runs each for 16K/32K, 1 run for 128K). **TTFT** = Time To First Token (cold prefill latency without prefix cache; with H2 `--persistent-cache`, resuming a cached prefix drops TTFT to ~1–8 s).
 
-| Engine & Configuration | Context | Resident Experts (Decode) | Prefill Mean (tok/s) | Decode Mean (tok/s) | Per-Run Decode (tok/s) | Expert Hit Rate | SSD Read / Reply | Peak RAM |
+#### Short Context (~0.7K tokens, `--max-context 96K`)
+
+| Engine & Configuration | Resident Experts (Decode) | Cold TTFT | Prefill Mean (tok/s) | Decode Mean (tok/s) | Per-Run Decode (tok/s) | Expert Hit Rate | SSD Read / Reply | Peak RAM |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Official Splash 1.9.2 (unmodified)** | ~0.7K (`96K`) | 1,306 (12.8%) | 199.0 | **13.66** | 13.42 / 13.33 / 14.27 | 53.12% | 34.06 GB | 5.27 GB |
-| **Sparrow 1.9.2 (`δ=0`, bit-exact)** | ~0.7K (`96K`) | **2,644 (25.8%)** | **231.6** *(+16%)* | **19.40** *(+42.0%)* | 18.95 / 19.42 / 19.85 | 77.18% | 18.94 GB *(−44%)* | 5.67–5.68 GB |
-| **Sparrow 1.9.2 (`δ=0.3`, default)** | **~0.7K (`96K`)** | **2,644 (25.8%)** | **220.4** *(+11%)* | **28.44** *(2.08×)* | **26.73 / 29.57 / 29.20** | **90.68%** | **8.68 GB** *(−75%)* | **5.67–5.68 GB** |
-| **Official Splash 1.9.2 (unmodified)** | 16K (`96K`) | 1,306 (12.8%) | 324.0 | **12.26** | 12.31 / 12.22 | 51.57% | 38.41 GB | 5.35–5.49 GB |
-| **Sparrow 1.9.2 (`δ=0`, B2+B3+H1, bit-exact)** | 16K (`96K`) | **3,397 (33.2%)** | 293.4 | **14.43** *(r1 18.52)* | 18.52 / 11.82 | **82.22%** | 16.97 GB *(−56%)* | 6.62–6.63 GB |
-| **Sparrow 1.9.2 (`δ=0.3`, B2+B3+H1, default)** | **16K (`96K`)** | **3,397 (33.2%)** | **307.8** | **28.20** *(2.30×)* | **28.57 / 27.83** | **93.62%** | **6.56 GB** *(−83%)* | **6.62 GB** |
-| **Official Splash 1.9.2 (unmodified)** | 32K (`96K`) | 1,306 (12.8%) | 279.4 | **9.15** | 7.97 / 10.73 | 53.34% | 40.28 GB | 5.53–5.62 GB |
-| **Sparrow 1.9.2 (`δ=0.3`, B2+B3+H1, default)** | **32K (`96K`)** | **3,397 (33.2%)** | 254.6 | **24.40** *(2.67×)* | **26.76 / 22.43** | **93.78%** | **6.15 GB** *(−85%)* | **6.63–6.64 GB** |
-| **Sparrow 1.9.2 (`δ=0.3`, B2+B3+H1, `256K`!)** | **16K (`256K`)** | **3,158 (30.8%)** | **297.1** | **27.90** *(2.28×)* | **28.78 / 27.07** | **92.40%** | **7.11 GB** *(−81%)* | **6.41–6.42 GB** |
+| **Official Splash 1.9.2 (unmodified)** | 1,306 (12.8%) | 3.31 s | 199.0 | **13.66** | 13.42 / 13.33 / 14.27 | 53.12% | 34.06 GB | 5.27 GB |
+| **Sparrow 1.9.2 (`δ=0`, bit-exact)** | **2,644 (25.8%)** | **2.84 s** *(−14%)* | **231.6** *(+16%)* | **19.40** *(+42.0%)* | 18.95 / 19.42 / 19.85 | 77.18% | 18.94 GB *(−44%)* | 5.67–5.68 GB |
+| **Sparrow 1.9.2 (`δ=0.3`, default)** | **2,644 (25.8%)** | **2.98 s** *(−10%)* | **220.4** *(+11%)* | **28.44** *(2.08×)* | **26.73 / 29.57 / 29.20** | **90.68%** | **8.68 GB** *(−75%)* | **5.67–5.68 GB** |
+
+#### 16K Context (~15,906 tokens, `--max-context 96K` / `256K`)
+
+| Engine & Configuration | Resident Experts (Decode) | Cold TTFT | Prefill Mean (tok/s) | Decode Mean (tok/s) | Per-Run Decode (tok/s) | Expert Hit Rate | SSD Read / Reply | Peak RAM |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Official Splash 1.9.2 (`96K`, unmodified)** | 1,306 (12.8%) | 49.09 s | 324.0 | **12.26** | 12.31 / 12.22 | 51.57% | 38.41 GB | 5.35–5.49 GB |
+| **Sparrow 1.9.2 (`δ=0`, B2+B3+H1, `96K`, bit-exact)** | **3,397 (33.2%)** | 54.22 s | 293.4 | **14.43** *(r1 18.52)* | 18.52 / 11.82 | **82.22%** | 16.97 GB *(−56%)* | 6.62–6.63 GB |
+| **Sparrow 1.9.2 (`δ=0.3`, B2+B3+H1, `96K`, default)** | **3,397 (33.2%)** | 51.67 s | **307.8** | **28.20** *(2.30×)* | **28.57 / 27.83** | **93.62%** | **6.56 GB** *(−83%)* | **6.62 GB** |
+| **Sparrow 1.9.2 (`δ=0.3`, B2+B3+H1, `256K` unlocked)** | **3,158 (30.8%)** | 53.55 s | **297.1** | **27.90** *(2.28×)* | **28.78 / 27.07** | **92.40%** | **7.11 GB** *(−81%)* | **6.41–6.42 GB** |
+
+#### 32K Context (~31,907 tokens, `--max-context 96K`)
+
+| Engine & Configuration | Resident Experts (Decode) | Cold TTFT | Prefill Mean (tok/s) | Decode Mean (tok/s) | Per-Run Decode (tok/s) | Expert Hit Rate | SSD Read / Reply | Peak RAM |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Official Splash 1.9.2 (`96K`, unmodified)** | 1,306 (12.8%) | 114.20 s | 279.4 | **9.15** | 7.97 / 10.73 | 53.34% | 40.28 GB | 5.53–5.62 GB |
+| **Sparrow 1.9.2 (`δ=0.3`, B2+B3+H1, `96K`, default)** | **3,397 (33.2%)** | 125.34 s | 254.6 | **24.40** *(2.67×)* | **26.76 / 22.43** | **93.78%** | **6.15 GB** *(−85%)* | **6.63–6.64 GB** |
+
+#### 128K Ultra-Long Context (`128,468` tokens, `--max-context 256K` unlocked)
+
+| Engine & Configuration | Resident Experts (Decode) | Cold TTFT | Prefill Mean (tok/s) | Decode Mean (tok/s) | Per-Run Decode (tok/s) | Expert Hit Rate | SSD Read / Reply | Peak RAM |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Sparrow 1.9.2 (`δ=0.3`, B2+B3+H1, `256K` unlocked)** | **3,158 (30.8%)** | **474.80 s** *(7m 55s)* | **270.6** | **18.45** | **18.45** *(2.7 tok/cycle)* | **92.81%** | **7.11 GB** *(+734 MB KV)* | **6.79 GB** |
 
 > **Summary of Fair Same-Model / Same-Budget Gains (`7424M / IQ2_XS`)**:
-> - **2.60× more resident decode experts** (`1,306 → 3,397` slots, `12.8% → 33.2%` — one-third of all 10,240 experts!) within the exact same `7424M` budget, while staying well under the ~8.3 GB macOS paging cliff (**peak RAM 5.67–6.64 GB**).
+> - **2.60× more resident decode experts** (`1,306 → 3,397` slots, `12.8% → 33.2%` — one-third of all 10,240 experts!) within the exact same `7424M` budget, while staying well under the ~8.3 GB macOS paging cliff (**peak RAM 5.67–6.79 GB even at 128K context**).
 > - **100% Bit-Exact Lossless H1 Thin-KV verified**: Comparing `SPLASH_THIN_KV=0` (resident KV) vs `SPLASH_THIN_KV=1` (spilled KV) at `δ=0, temp=0, --verify-rows all` on 8K and 16K prompts produced **100% character-identical outputs** (551/551 and 444/444 chars), with **95.6%** hot KV block hit rate (`162 MiB`).
-> - **Default mode (`δ=0.3`)**: **2.08× faster at ~0.7K** (`13.66 → 28.44 tok/s`, reaching **37.2–38.2 tok/s** when warmed across continuous coding/math sessions below), **2.30× faster at 16K** (`12.26 → 28.20 tok/s`), **2.67× faster at 32K** (`9.15 → 24.40 tok/s`), and **27.90 tok/s with 256K context unlocked** — cutting decode SSD reads by **−83% to −85%** (**~5.9×–6.5× less SSD wear**).
+> - **Default mode (`δ=0.3`)**: **2.08× faster at ~0.7K** (`13.66 → 28.44 tok/s`, reaching **37.2–38.2 tok/s** when warmed across continuous coding/math sessions below), **2.30× faster at 16K** (`12.26 → 28.20 tok/s`), **2.67× faster at 32K** (`9.15 → 24.40 tok/s`), and **18.45 tok/s at 128K context** (`270.6 tok/s` prefill, `6.79 GB` peak RAM, `84.2%` hot KV hit rate in `162 MiB`) — cutting decode SSD reads by **−83% to −85%** (**~5.9×–6.5× less SSD wear**).
 
 - **Bit-exactness verified**: With `SPLASH_CACHE_DELTA=0`, `temperature=0`, and `--verify-rows all`, `SPLASH_PREFILL_SWAP=1` vs `0` produces **100% character-identical** outputs across consecutive multi-turn prompts.
 - **Long-context needle retrieval**: 14/14 runs passed needle-in-a-haystack verification (`needle_ok=true`, zero memory audit anomalies).
