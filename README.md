@@ -31,10 +31,13 @@ Because Sparrow stays under ~6 GB peak footprint (and explicitly protects macOS 
 
 ## Benchmarks: Sparrow 1.9.2 vs. Official Splash 1.9.2 (Same Model, Same Budget)
 
-All runs below were measured back-to-back on the exact same **16GB Apple M3 MacBook Air** (macOS 27.0.1, fanless, ~10 GB active system swap with everyday apps open), running the exact same **`Qwen4-35B-A3B` (`AD-IQ2_XS` GGUF) + DFlash2 draft** under identical flags: `--max-memory 7424M --max-context 96K --max-concurrent-requests 1 --language-only` (256 output tokens, `temperature=0`, 2 runs each, 100% needle-in-a-haystack pass):
+All runs below were measured back-to-back on the exact same **16GB Apple M3 MacBook Air** (macOS 27.0.1, fanless, ~10 GB active system swap with everyday apps open), running the exact same **`Qwen4-35B-A3B` (`AD-IQ2_XS` GGUF) + DFlash2 draft** under identical flags: `--max-memory 7424M --max-context 96K --max-concurrent-requests 1 --language-only` (256 output tokens, `temperature=0`, 100% needle-in-a-haystack pass; 3 runs for Short ~0.7K, 2 runs each for 16K/32K):
 
-| Engine & Configuration | Context | Resident Experts (Decode) | Prefill Mean (tok/s) | Decode Mean (tok/s) | Decode r1 / r2 (tok/s) | Expert Hit Rate | SSD Read / Reply | Peak RAM |
+| Engine & Configuration | Context | Resident Experts (Decode) | Prefill Mean (tok/s) | Decode Mean (tok/s) | Per-Run Decode (tok/s) | Expert Hit Rate | SSD Read / Reply | Peak RAM |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Official Splash 1.9.2 (unmodified)** | ~0.7K | 1,306 (12.8%) | 199.0 | **13.66** | 13.42 / 13.33 / 14.27 | 53.12% | 34.06 GB | 5.27 GB |
+| **Sparrow 1.9.2 (`δ=0`, bit-exact routing)** | ~0.7K | **2,644 (25.8%)** | **231.6** *(+16%)* | **19.40** *(+42.0%)* | 18.95 / 19.42 / 19.85 | 77.18% | 18.94 GB *(−44%)* | 5.67–5.68 GB |
+| **Sparrow 1.9.2 (`δ=0.3`, default)** | **~0.7K** | **2,644 (25.8%)** | **220.4** *(+11%)* | **28.44** *(2.08×)* | **26.73 / 29.57 / 29.20** | **90.68%** | **8.68 GB** *(−75%)* | **5.67–5.68 GB** |
 | **Official Splash 1.9.2 (unmodified)** | 16K | 1,306 (12.8%) | 324.0 | **12.26** | 12.31 / 12.22 | 51.57% | 38.41 GB | 5.35–5.49 GB |
 | **Sparrow 1.9.2 (`δ=0`, bit-exact routing)** | 16K | **2,644 (25.8%)** | 294.3 | **15.02** *(+22.5%)* | 17.94 / 12.92 | 73.45% | 22.04 GB *(−43%)* | 5.75–5.84 GB |
 | **Sparrow 1.9.2 (`δ=0.3`, default)** | **16K** | **2,644 (25.8%)** | 293.5 | **26.02** *(2.12×)* | **27.22 / 24.92** | **89.47%** | **9.23 GB** *(−76%)* | **5.75–5.84 GB** |
@@ -42,10 +45,10 @@ All runs below were measured back-to-back on the exact same **16GB Apple M3 MacB
 | **Sparrow 1.9.2 (`δ=0.3`, default)** | **32K** | **2,644 (25.8%)** | 254.4 | **22.74** *(2.49×)* | **24.78 / 21.01** | **90.52%** | **8.75 GB** *(−78%)* | **5.92–6.01 GB** |
 
 > **Summary of Fair Same-Model / Same-Budget Gains (`7424M / 96K / IQ2_XS`)**:
-> - **2.02× more resident decode experts** (`1,306 → 2,644` slots, `12.8% → 25.8%`) within the exact same `7424M` budget (peak RAM stays **5.75–6.01 GB**).
-> - **Bit-exact mode (`δ=0`)**: **+22.5% faster decode** (`12.26 → 15.02 tok/s`, first run `17.94`) and **−43% less SSD reading** (`38.4 → 22.0 GB/reply`) with **zero output difference**.
-> - **Default mode (`δ=0.3`)**: **2.12× faster decode at 16K** (`12.26 → 26.02 tok/s`; up to **27.56 mean / 29.53 peak** in quieter runs) and **2.49× faster decode at 32K** (`9.15 → 22.74 tok/s`), while cutting decode SSD reads by **−76% to −78%** (**~4.2×–4.6× less SSD wear**).
-> - **Trade-off**: Prefill is ~5–9% slower than unmodified Splash 1.9.2 due to our smaller prefill chunk grouping (`kPrefillGroupChunks=2`, trading slight prefill throughput for much larger resident expert cache).
+> - **2.02× more resident decode experts** (`1,306 → 2,644` slots, `12.8% → 25.8%`) within the exact same `7424M` budget (peak RAM stays **5.67–6.01 GB**).
+> - **Bit-exact mode (`δ=0`)**: **+42.0% faster decode at short context** (`13.66 → 19.40 tok/s`, +16% faster prefill too) and **+22.5% at 16K** (`12.26 → 15.02 tok/s`, first run `17.94`), cutting SSD reads by **−43% to −44%** with **zero output difference**.
+> - **Default mode (`δ=0.3`)**: **2.08× faster at ~0.7K** (`13.66 → 28.44 tok/s`, reaching **37.2–38.2 tok/s** when warmed across continuous coding/math sessions below), **2.12× faster at 16K** (`12.26 → 26.02 tok/s`), and **2.49× faster at 32K** (`9.15 → 22.74 tok/s`), while cutting decode SSD reads by **−75% to −78%** (**~4.0×–4.6× less SSD wear**).
+> - **Trade-off**: On 16K/32K long prefill, Sparrow is ~5–9% slower than unmodified Splash 1.9.2 due to smaller prefill chunk grouping (`kPrefillGroupChunks=2`); on short prompts (~0.7K), Sparrow's larger floor cache actually makes prefill **+11% to +16% faster**.
 
 - **Bit-exactness verified**: With `SPLASH_CACHE_DELTA=0`, `temperature=0`, and `--verify-rows all`, `SPLASH_PREFILL_SWAP=1` vs `0` produces **100% character-identical** outputs across consecutive multi-turn prompts.
 - **Long-context needle retrieval**: 14/14 runs passed needle-in-a-haystack verification (`needle_ok=true`, zero memory audit anomalies).

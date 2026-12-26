@@ -43,8 +43,11 @@ All engine changes are exported cleanly in [patches/sparrow-1.9.2.patch](../patc
 
 ### Same-Session Head-to-Head: Official Stock Splash 1.9.2 vs. Sparrow 1.9.2
 
-| Test Run | Engine / Config | Context | Decode Slots | Prefill (tok/s) | Decode r1 / r2 (tok/s) | Decode Mean | Hit Rate | SSD Read / Reply | Peak RAM |
+| Test Run | Engine / Config | Context | Decode Slots | Prefill (tok/s) | Per-Run Decode (tok/s) | Decode Mean | Hit Rate | SSD Read / Reply | Peak RAM |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `stock192-1k` | Official Splash 1.9.2 (unmodified) | ~0.7K | 1,306 (12.8%) | 199.0 | 13.42 / 13.33 / 14.27 | **13.66** | 53.12% | 34.06 GB | 5.27 GB |
+| `sparrow192-1k-exact` | Sparrow 1.9.2 (`δ=0`, B2+B3, bit-exact) | ~0.7K | 2,644 (25.8%) | 231.6 | 18.95 / 19.42 / 19.85 | **19.40** | 77.18% | 18.94 GB | 5.67–5.68 GB |
+| **`sparrow192-1k-d03`** | **Sparrow 1.9.2 (`δ=0.3`, B2+B3, default)** | **~0.7K** | **2,644 (25.8%)** | 220.4 | **26.73 / 29.57 / 29.20** | **28.44** | **90.68%** | **8.68 GB** | **5.67–5.68 GB** |
 | `stock192-16k` | Official Splash 1.9.2 (unmodified) | 16K | 1,306 (12.8%) | 324.0 | 12.31 / 12.22 | **12.26** | 51.57% | 38.41 GB | 5.35–5.49 GB |
 | `sparrow192-16k-exact` | Sparrow 1.9.2 (`δ=0`, B2+B3, bit-exact) | 16K | 2,644 (25.8%) | 294.3 | 17.94 / 12.92 | **15.02** | 73.45% | 22.04 GB | 5.75–5.84 GB |
 | **`sparrow192-16k-d03`** | **Sparrow 1.9.2 (`δ=0.3`, B2+B3, default)** | **16K** | **2,644 (25.8%)** | 293.5 | **27.22 / 24.92** | **26.02** | **89.47%** | **9.23 GB** | **5.75–5.84 GB** |
