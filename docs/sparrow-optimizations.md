@@ -63,6 +63,17 @@ All engine changes are exported cleanly in [patches/sparrow-1.9.2.patch](../patc
 | **`m192-16k-cap1`** | **1.9.2 + B2+B3 + `cap=1` (default)** | **2,644 (25.8%)** | **305.7** | **28.15 / 26.35** | **27.56** | **89.64%** | **17.66 GB** | **5.75–5.85 GB** |
 | **`m192-32k-cap1`** | **1.9.2 + B2+B3 + `cap=1` (default)** | **2,644 (25.8%)** | **261.4** | **22.35 / 20.53** | **21.64** | **90.48%** | **17.76 GB** | **5.92–6.02 GB** |
 
+### 100-Problem Intelligence & Short-Context Speed Audit (`δ=0` vs. `δ=0.3`, `7424M / 96K`)
+
+| Suite | Config | Auto-Graded | Manually Audited | Avg Decode Speed | Total Time | 100-Req SSD Read / Hit Rate |
+|---|---|---:|---:|---:|---:|---|
+| HumanEval-60 (`none` thinking) | `δ=0` (exact) | 51/60 (85.0%) | 51/60 (85.0%) | 24.4 tok/s | 525.2 s | 1,972.5 GB / 72.19% (`work 649.3 s`) |
+| **HumanEval-60** (`none` thinking) | **`δ=0.3` (default)** | **53/60 (88.3%)** | **53/60 (88.3%)** | **37.2 tok/s (+52%)** | **340.5 s** | **537.9 GB / 93.39% (`work 162.3 s`, −73% SSD)** |
+| MATH-500-40 (L1–L5, `low` thinking) | `δ=0` (exact) | 37/40 (92.5%) | 39/40 (97.5%) | 27.2 tok/s | 810.3 s | *(same 100-req session, peak 5.80 GB)* |
+| **MATH-500-40** (L1–L5, `low` thinking) | **`δ=0.3` (default)** | 35/40 (87.5%) | 37/40 (92.5%) | **38.2 tok/s (+40%)** | **615.5 s** | *(same 100-req session, peak 5.80 GB)* |
+
+- Combined 100-problem score: **90/100 vs. 90/100** (manually audited; **88/100 vs. 88/100** auto-graded) — confirming virtually zero capability loss at `δ=0.3` while achieving **37.2–38.2 tok/s** on short/medium prompts and saving **1.43 TB** of SSD reads across 100 requests.
+
 ### Things Tested and Intentionally Kept Off / Native
 - **`--expert-file-cache on`**: Slower on 16GB Macs with active swap (`22.99` vs `27.56 tok/s`); keep off.
 - **Prefill GPU/SSD overlap tuning** *(audited against `erfanzar/inferrax`)*: Prefill GPU active time is already 99.6% of wall time (`work_ms` < 10%); keep native.

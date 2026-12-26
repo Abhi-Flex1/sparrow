@@ -20,9 +20,10 @@ Most local 30B+ LLM setups expect a nearly empty 16GB Mac — forcing you to qui
 
 **Sparrow does not need all 16GB of your memory.** With a `7424M` memory budget and **96K context** enabled, Sparrow's actual measured peak RAM usage is only **5.75–6.02 GB**:
 
+- **~5.80 GB peak RAM** on short/medium prompts (coding & math reasoning) → **37.2–38.2 tok/s** average decode (**93.4%** expert hit rate).
 - **~5.75–5.84 GB peak RAM** at 16K context → **26.0–27.5 tok/s** average decode (up to **29.5 tok/s** peak; **2.1× faster** than stock Splash 1.9.2 under the exact same budget).
 - **~5.92–6.01 GB peak RAM** at 32K context → **22.7 tok/s** average decode (**24.8 tok/s** peak; **2.5× faster** than stock Splash 1.9.2).
-- **Only ~8.8–9.2 GB SSD read per 256-token reply** (~90% MoE expert cache hit rate, **−76% to −78% less SSD wear** than stock Splash 1.9.2's 38–40 GB/reply).
+- **Only ~8.8–9.2 GB SSD read per 256-token long-context reply** (~90% MoE expert cache hit rate, **−76% to −78% less SSD wear** than stock Splash 1.9.2's 38–40 GB/reply).
 
 Because Sparrow stays under ~6 GB peak footprint (and explicitly protects macOS headroom even under `warning` memory pressure and active swap), **it is genuinely practical for daily Mac use**: you can keep your browser tabs, editor/IDE, terminals, and messaging apps open while running a 35B MoE model locally at interactive speeds.
 
@@ -48,6 +49,27 @@ All runs below were measured back-to-back on the exact same **16GB Apple M3 MacB
 
 - **Bit-exactness verified**: With `SPLASH_CACHE_DELTA=0`, `temperature=0`, and `--verify-rows all`, `SPLASH_PREFILL_SWAP=1` vs `0` produces **100% character-identical** outputs across consecutive multi-turn prompts.
 - **Long-context needle retrieval**: 14/14 runs passed needle-in-a-haystack verification (`needle_ok=true`, zero memory audit anomalies).
+
+---
+
+## Quality & Short-Context Speed: `δ=0` vs. `δ=0.3` (100-Problem Benchmark)
+
+To verify that cache-aware routing (`δ=0.3`) preserves model intelligence while accelerating real workloads, we evaluated **100 standard benchmark problems** back-to-back on the exact same `Sparrow 1.9.2` (`7424M / 96K / AD-IQ2_XS`, peak RAM `5.80 GB`, `temperature=0`):
+- **HumanEval-60**: 60 evenly sampled Python coding problems (`reasoning_effort="none"`, graded by isolated unit-test execution).
+- **MATH-500-40**: 40 stratified math problems across Levels 1–5 (8 per level, `reasoning_effort="low"`, `max_tokens=2048`), with every mismatch manually audited for mathematical equivalence.
+
+| Benchmark | Routing (`δ`) | Auto-Graded | Manually Audited | Avg Decode Speed | Total Time |
+|---|---|---:|---:|---:|---:|
+| **HumanEval-60** *(coding, short context)* | `δ=0` (exact) | 51 / 60 (85.0%) | **51 / 60 (85.0%)** | 24.4 tok/s | 525.2 s |
+| **HumanEval-60** *(coding, short context)* | **`δ=0.3` (default)** | **53 / 60 (88.3%)** | **53 / 60 (88.3%)** | **37.2 tok/s (+52%)** | **340.5 s** |
+| **MATH-500-40** *(L1–L5, `low` thinking)* | `δ=0` (exact) | 37 / 40 (92.5%) | **39 / 40 (97.5%)** | 27.2 tok/s | 810.3 s |
+| **MATH-500-40** *(L1–L5, `low` thinking)* | **`δ=0.3` (default)** | 35 / 40 (87.5%) | **37 / 40 (92.5%)** | **38.2 tok/s (+40%)** | **615.5 s** |
+| **Combined 100-Problem Total** | **`δ=0` vs `δ=0.3`** | **88 vs 88 (88.0%)** | **90 vs 90 (90.0%)** | **37–38 tok/s** | **22.3m → 15.9m** |
+
+> **Key Takeaways**:
+> - **Faster on short/medium prompts**: Without long-context KV/attention overhead, Sparrow reaches **37.2–38.2 tok/s** average decode at `δ=0.3` (**93.4%** expert hit rate, still only **5.80 GB** peak RAM).
+> - **Virtually zero intelligence impact at `δ=0.3`**: Overall accuracy across all 100 problems is **tied (`90/100` vs `90/100` audited; `88/100` vs `88/100` auto-graded)** — `δ=0.3` scored slightly higher on HumanEval coding (`88.3%` vs `85.0%`) while `δ=0` kept a small edge on Level-5 long-chain math (`39/40` vs `37/40`).
+> - **Massive SSD savings**: Across those 100 requests, `δ=0.3` cut total SSD reads from **1,972.5 GB → 537.9 GB (−72.7%, saving 1.43 TB)** and reduced SSD stall time (`work_ms`) by **−75%** (`649.3 s → 162.3 s`).
 
 ---
 
