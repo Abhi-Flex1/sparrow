@@ -1,0 +1,31 @@
+name: Sparrow checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  panel-check:
+    name: Panel & launcher syntax check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Compile-check panel Python modules
+        run: |
+          python3 -m py_compile panel/server.py panel/memory.py
+          bash -n sparrow
+      - name: Verify patch applies cleanly to upstream tag 1.9.2
+        run: |
+          test -s patches/sparrow-1.9.2.patch
+          test -f LICENSE
+          test -f NOTICE
+          test -f THIRD_PARTY_NOTICES

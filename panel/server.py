@@ -1,0 +1,728 @@
+"""Sparrow Web Control & Chat Panel: load/unload the engine, tune low-memory options,
+chat locally, and monitor real-time memory pressure, expert cache hit rate, and SSD throughput.
+
+Engine derived from Splash (Apache-2.0). Web UI layout inspired by Strata.
+Uses only the Python standard library.
+
+usage: python3 -I -B panel/server.py [--port 8787] [--keep-engine] [--no-browser]
+"""
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+sys.dont_write_bytecode = True
+import memory  # noqa: E402
+
+SPARROW_VERSION = "1.9.2-sparrow.1"
+RELEASE_FILE = ROOT / "release.json"
+if RELEASE_FILE.is_file():
+    try:
+        SPARROW_VERSION = json.loads(RELEASE_FILE.read_text()).get("version", SPARROW_VERSION)
+    except Exception:
+        pass
+
+ENGINE_EXE = str(ROOT / "sparrow")
+DEFAULT_MODEL = os.environ.get("SPARROW_MODEL", "unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS")
+DEFAULT_MODEL_DIR = os.environ.get("SPARROW_MODEL_DIR", "")
+DEFAULT_DRAFT_MODEL = os.environ.get("SPARROW_DRAFT_MODEL", "")
+DEFAULT_MMPROJ = os.environ.get("SPARROW_MMPROJ", "")
+
+CONTEXTS = ["16K", "32K", "64K", "96K", "128K"]
+SETTINGS = HERE / "settings.json"
+DEFAULTS = {
+    "model": DEFAULT_MODEL,
+    "model_dir": DEFAULT_MODEL_DIR,
+    "draft_model": DEFAULT_DRAFT_MODEL,
+    "mmproj": DEFAULT_MMPROJ,
+    "memory": "auto",
+    "manual_memory": "7424M",
+    "context": "96K",
+    "port": 8000,
+    "default_effort": "",
+    "thinking_budget": "",
+    "idle_release": "",
+    "cache_delta": 0.3,
+    "prefill_swap": True,
+    "ahead_cap": 1,
+    "vision": False,
+}
+EFFORTS = ["", "none", "low", "high", "xhigh"]
+DELTA_MAX = 1.0
+
+REFUSAL = "not enough free memory to start"
+REFUSALS_PER_BUDGET = 2
+HISTORY = 900  # 2 s samples (30 min)
+
+lock = threading.RLock()
+log_ring = deque(maxlen=2000)
+history = deque(maxlen=HISTORY)
+requests = deque(maxlen=200)
+engine = {
+    "state": "unloaded",
+    "proc": None,
+    "config": None,
+    "budget": None,
+    "attempts": [],
+    "error": None,
+    "started_at": None,
+    "ready_at": None,
+    "log_file": None,
+    "active": None,
+}
+last_status = {"data": None, "port": None, "external": False}
+chat_finish = deque(maxlen=20)
+sysinfo = {
+    "chip": None,
+    "cpu_cores": None,
+    "gpu_cores": None,
+    "gpu_util": None,
+    "cpu_util": None,
+    "disk_read_mbs": None,
+    "disk_write_mbs": None,
+}
+
+
+def load_settings():
+    try:
+        s = {**DEFAULTS, **json.loads(SETTINGS.read_text())}
+    except Exception:
+        return dict(DEFAULTS)
+    if s.get("default_effort") == "medium":
+        s["default_effort"] = "high"
+    return s
+
+
+def save_settings(s):
+    SETTINGS.write_text(json.dumps(s, ensure_ascii=False, indent=2))
+
+
+def port_busy(port):
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def fetch_status(port):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/status", timeout=1.5) as r:
+            st = json.load(r)
+        return st if isinstance(st, dict) and "memory_governor" in st and "streamed_experts" in st else None
+    except Exception:
+        return None
+
+
+def add_log(line):
+    with lock:
+        log_ring.append(line)
+        if engine["log_file"]:
+            try:
+                with open(engine["log_file"], "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
+            except OSError:
+                pass
+
+
+def num(s):
+    return float(s.replace(",", ""))
+
+
+DONE = re.compile(
+    r"(Done|Cancelled) · request (\d+) · input ([\d,]+) · cached ([\d,]+) · output ([\d,]+) · TTFT ([\d.]+)s · ([\d.]+) tok/s"
+)
+STARTED = re.compile(r"Started · request (\d+) · input ([\d,]+) · cached ([\d,]+)")
+FIRST_TOKEN = re.compile(r"TTFT of request (\d+):")
+ENDED = re.compile(r"(Cancel\w*|Abandon\w*|Disconnect\w*|Fail\w*|Timed out) · request (\d+)", re.I)
+
+
+def expert_counts(st):
+    d = ((st or {}).get("streamed_experts") or {}).get("decode") or {}
+    return (d.get("read"), d.get("routed")) if d.get("routed") is not None else None
+
+
+def parse_line(line, st=None):
+    m = DONE.search(line)
+    if m:
+        kind, rid, inp, cached, out, ttft, tps = m.groups()
+        inp, cached, out, ttft, tps = num(inp), num(cached), int(num(out)), float(ttft), float(tps)
+        act = engine["active"] if engine["active"] and engine["active"]["id"] == int(rid) else {}
+        hit = None
+        c0, c1 = act.get("experts"), expert_counts(st)
+        if c0 and c1 and c1[1] > c0[1]:
+            hit = round(1 - (c1[0] - c0[0]) / (c1[1] - c0[1]), 3)
+        status = "done" if kind == "Done" else "cancelled"
+        while chat_finish and time.time() - chat_finish[0][0] > 30:
+            chat_finish.popleft()
+        if chat_finish and kind == "Done":
+            if chat_finish.popleft()[1] == "length":
+                status = "length"
+        requests.appendleft({
+            "time": time.strftime("%H:%M:%S"),
+            "id": int(rid),
+            "status": status,
+            "input": int(inp),
+            "cached": int(cached),
+            "output": out,
+            "ttft_s": ttft,
+            "decode_tps": tps,
+            "prefill_tps": round((inp - cached) / ttft, 1) if ttft > 0 else None,
+            "hit": hit,
+            "duration_s": round(ttft + (out / tps if tps else 0), 1),
+        })
+        engine["active"] = None
+        return
+    m = STARTED.search(line)
+    if m:
+        engine["active"] = {
+            "id": int(m.group(1)),
+            "input": int(num(m.group(2))),
+            "cached": int(num(m.group(3))),
+            "since": time.time(),
+            "phase": "reading",
+            "experts": expert_counts(st),
+        }
+        return
+    m = FIRST_TOKEN.search(line)
+    if m and engine["active"] and engine["active"]["id"] == int(m.group(1)):
+        engine["active"].update(phase="generating", first_token_at=time.time())
+        return
+    m = ENDED.search(line)
+    if m and engine["active"] and engine["active"]["id"] == int(m.group(2)):
+        a = engine["active"]
+        requests.appendleft({
+            "time": time.strftime("%H:%M:%S"),
+            "id": a["id"],
+            "status": "cancelled",
+            "input": a["input"],
+            "cached": a["cached"],
+            "output": None,
+            "ttft_s": None,
+            "decode_tps": None,
+            "prefill_tps": None,
+            "hit": None,
+            "duration_s": round(time.time() - a["since"], 1),
+        })
+        engine["active"] = None
+
+
+def reader(proc):
+    for raw in proc.stdout:
+        line = raw.decode("utf-8", "replace").rstrip("\n")
+        add_log(line)
+        st = None
+        if STARTED.search(line) or DONE.search(line):
+            with lock:
+                port = (engine["config"] or {}).get("port")
+            st = fetch_status(port) if port else None
+        with lock:
+            parse_line(line, st)
+            if REFUSAL in line and engine["attempts"]:
+                engine["attempts"][-1]["refusals"] += 1
+                m = re.search(r"\((\d+) MiB reclaimable", line)
+                if m:
+                    engine["attempts"][-1]["reclaimable_at_refusal"] = int(m.group(1))
+
+
+def stop_proc(proc, wait=20):
+    if proc is None or proc.poll() is not None:
+        return
+    for sig, t in ((signal.SIGINT, wait), (signal.SIGTERM, 10), (signal.SIGKILL, 5)):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            return
+        try:
+            proc.wait(t)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def budgets(cfg):
+    if cfg["memory"] != "auto":
+        return [cfg["manual_memory"]]
+    first, _ = memory.auto_budget()
+    return [f"{b}M" for b in range(first, memory.MIN_BUDGET_MIB - 1, -memory.STEP_MIB)]
+
+
+def sparrow_env(cfg):
+    env = {
+        k: v for k, v in os.environ.items()
+        if not k.startswith("SPLASH_CACHE_") and k not in ("SPLASH_AHEAD_CAP", "SPLASH_PREFILL_SWAP")
+    }
+    delta = float(cfg.get("cache_delta") or 0)
+    if delta > 0:
+        env["SPLASH_CACHE_DELTA"] = f"{delta:g}"
+        env["SPLASH_CACHE_PREDICT"] = "1"
+    env["SPLASH_PREFILL_SWAP"] = "1" if cfg.get("prefill_swap", True) else "0"
+    cap = cfg.get("ahead_cap", 1)
+    if cap not in ("", None):
+        env["SPLASH_AHEAD_CAP"] = str(int(cap))
+    return env
+
+
+def expand_path(value):
+    return str(Path(value).expanduser()) if value else ""
+
+
+def load_worker(cfg):
+    for budget in budgets(cfg):
+        with lock:
+            if engine["state"] != "loading":
+                return
+            host = memory.host_memory()
+            engine["budget"] = budget
+            engine["attempts"].append({
+                "budget": budget,
+                "reclaimable_before": host["reclaimable_mib"],
+                "refusals": 0,
+                "time": time.strftime("%H:%M:%S"),
+                "result": "starting",
+            })
+        cmd = [ENGINE_EXE, "serve"]
+        model_dir = expand_path(cfg.get("model_dir", "").strip())
+        model_name = (cfg.get("model") or DEFAULT_MODEL).strip()
+        if model_dir:
+            cmd += ["--model-dir", model_dir, "--model", model_name]
+        else:
+            cmd += ["--model", model_name]
+        draft_model = expand_path(cfg.get("draft_model", "").strip())
+        if draft_model:
+            cmd += ["--draft-model", draft_model]
+        if cfg.get("vision"):
+            mmproj = expand_path(cfg.get("mmproj", "").strip())
+            if mmproj:
+                cmd += ["--mmproj", mmproj]
+        else:
+            cmd += ["--language-only"]
+        cmd += [
+            "--port", str(cfg["port"]),
+            "--max-memory", budget,
+            "--max-concurrent-requests", "1",
+            "--max-context", cfg["context"],
+        ]
+        if cfg.get("default_effort"):
+            cmd += ["--default-reasoning-effort", cfg["default_effort"]]
+        if cfg.get("thinking_budget"):
+            cmd += ["--thinking-token-budget", str(cfg["thinking_budget"])]
+        if cfg.get("idle_release"):
+            cmd += ["--idle-release", cfg["idle_release"]]
+
+        env = sparrow_env(cfg)
+        add_log(
+            f"== panel: starting Sparrow {SPARROW_VERSION} "
+            f"delta={env.get('SPLASH_CACHE_DELTA', '0')} swap={env['SPLASH_PREFILL_SWAP']} "
+            f"cap={env.get('SPLASH_AHEAD_CAP', '1')} --max-memory {budget} --max-context {cfg['context']} "
+            f"--port {cfg['port']} (reclaimable {host['reclaimable_mib']} MiB)"
+        )
+        proc = subprocess.Popen(
+            cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            start_new_session=True, env=env,
+        )
+        with lock:
+            engine["proc"] = proc
+        threading.Thread(target=reader, args=(proc,), daemon=True).start()
+        result = None
+        while result is None:
+            time.sleep(1)
+            with lock:
+                if engine["state"] != "loading":
+                    return
+                att = engine["attempts"][-1]
+            st = fetch_status(cfg["port"])
+            if st and st.get("ready"):
+                result = "ready"
+            elif proc.poll() is not None:
+                result = "exited"
+            elif att["refusals"] >= REFUSALS_PER_BUDGET:
+                result = "refused"
+        with lock:
+            if result == "exited" and att["refusals"]:
+                result = "refused"
+            att["result"] = result
+            if result == "ready":
+                engine.update(state="ready", ready_at=time.time(), error=None)
+                add_log(f"== panel: ready with --max-memory {budget}")
+                return
+        stop_proc(proc, wait=10)
+        if result == "exited" and att["refusals"] == 0:
+            with lock:
+                engine.update(state="error", proc=None, error="Engine exited during startup — check Logs in Monitor tab.")
+            return
+        add_log(f"== panel: --max-memory {budget} refused for lack of free memory")
+    with lock:
+        msg = (
+            "Not enough free memory: all automatic budgets were refused. Close heavy apps and retry."
+            if cfg["memory"] == "auto"
+            else f"Manual budget {cfg['manual_memory']} refused: lower the budget or switch to Auto."
+        )
+        engine.update(state="error", proc=None, error=msg)
+
+
+def do_load(cfg):
+    with lock:
+        if engine["state"] in ("loading", "ready"):
+            return False, "Engine is already running — unload it first."
+        if not Path(ENGINE_EXE).exists():
+            return False, f"Sparrow executable not found at {ENGINE_EXE}."
+        if port_busy(cfg["port"]):
+            return False, f"Port {cfg['port']} is already in use."
+        if not (cfg.get("model") or "").strip():
+            return False, "Model name cannot be empty."
+        model_dir = expand_path(cfg.get("model_dir", "").strip())
+        if model_dir and not Path(model_dir).exists():
+            return False, f"Local model path not found: {model_dir}"
+        draft_model = expand_path(cfg.get("draft_model", "").strip())
+        if draft_model and not Path(draft_model).exists() and "/" not in cfg.get("draft_model", ""):
+            return False, f"Draft model path not found: {draft_model}"
+        if cfg.get("vision"):
+            mmproj = expand_path(cfg.get("mmproj", "").strip())
+            if mmproj and not Path(mmproj).exists():
+                return False, f"Vision mmproj file not found: {mmproj}"
+        if cfg["memory"] != "auto" and not re.fullmatch(r"\d+(\.\d+)?[GM]", cfg["manual_memory"]):
+            return False, "Manual memory format must look like 7424M, 8G, or 8.5G."
+        if not re.fullmatch(r"\d+[KM]?", cfg["context"]):
+            return False, "Context format must look like 32K, 96K, or 65536."
+        if cfg.get("default_effort", "") not in EFFORTS:
+            return False, "Default reasoning effort must be none, low, high, xhigh, or empty."
+        if cfg.get("thinking_budget") not in ("", None) and not re.fullmatch(r"\d+", str(cfg["thinking_budget"])):
+            return False, "Thinking token budget must be an integer or empty."
+        if cfg.get("idle_release") and not re.fullmatch(r"\d+[smh]?|off", cfg["idle_release"]):
+            return False, "Idle release format must look like 600, 10m, 1h, off, or empty."
+        save_settings(cfg)
+        log_dir = ROOT / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        engine.update(
+            state="loading",
+            config=cfg,
+            attempts=[],
+            error=None,
+            started_at=time.time(),
+            ready_at=None,
+            active=None,
+            log_file=str(log_dir / f"sparrow-panel-{time.strftime('%Y%m%d-%H%M')}.log"),
+        )
+        requests.clear()
+    threading.Thread(target=load_worker, args=(cfg,), daemon=True).start()
+    return True, "Loading engine..."
+
+
+def do_unload():
+    with lock:
+        proc = engine["proc"]
+        if engine["state"] not in ("loading", "ready", "error"):
+            return False, "No engine started by this panel is running."
+        engine["state"] = "unloading"
+    add_log("== panel: unloading")
+    stop_proc(proc)
+    with lock:
+        engine.update(state="unloaded", proc=None, budget=None, active=None)
+    add_log("== panel: unloaded")
+    return True, "Unloaded"
+
+
+def summarize(st):
+    if not st:
+        return None
+    g, a, se = st.get("memory_governor", {}), st.get("memory_actual", {}), st.get("streamed_experts", {})
+    d, p = se.get("decode", {}), se.get("prefill", {})
+    return {
+        "ready": st.get("ready"),
+        "pressure": st.get("memory_pressure"),
+        "thermal": st.get("thermal_state"),
+        "context_tokens": st.get("maximum_context_tokens"),
+        "current_mib": a.get("current_bytes", 0) // memory.MiB,
+        "peak_mib": a.get("peak_bytes", 0) // memory.MiB,
+        "limit_mib": g.get("limit_bytes", 0) // memory.MiB,
+        "host_available_mib": g.get("host_available_bytes", 0) // memory.MiB,
+        "slots": se.get("slots"),
+        "experts": se.get("experts"),
+        "decode_hit": d.get("hit_rate"),
+        "prefill_hit": p.get("hit_rate"),
+        "read_bytes": (d.get("read_bytes") or 0) + (p.get("read_bytes") or 0),
+        "decode_read_bytes": d.get("read_bytes"),
+        "prefill_read_bytes": p.get("read_bytes"),
+        "requests": st.get("requests"),
+        "active": len(st.get("active_requests") or []),
+        "ttft_p50_ms": (st.get("metrics", {}).get("ttft_ms") or {}).get("p50"),
+        "disk_used_bytes": (st.get("disk") or {}).get("used_bytes"),
+        "kv_pages_active": (st.get("kv") or {}).get("pages_active"),
+        "instance": st.get("instance"),
+        "kv_block_tokens": (st.get("kv") or {}).get("block_tokens") or 32,
+        "kv_pages_cache": (st.get("kv") or {}).get("pages_cache"),
+        "kv_pages_allocated": (st.get("kv") or {}).get("pages_allocated"),
+        "queued": (st.get("admission") or {}).get("waiting"),
+        "cache_reused_tokens": (st.get("cache") or {}).get("reused_tokens"),
+        "cache_prompt_tokens": (st.get("cache") or {}).get("prompt_tokens"),
+        "cache_hits": (st.get("cache") or {}).get("hits"),
+        "state_entries": (st.get("state") or {}).get("entries"),
+        "state_bytes": (st.get("state") or {}).get("bytes"),
+        "state_disk_bytes": (st.get("state") or {}).get("disk_bytes"),
+        "state_evictions": (st.get("state") or {}).get("evictions"),
+        "draft_acceptance": (st.get("metrics") or {}).get("draft_acceptance_rate"),
+        "slot_bytes": se.get("slot_bytes"),
+        "arena_bytes": se.get("arena_bytes"),
+        "weights_released": (st.get("weights") or {}).get("released"),
+    }
+
+
+def _sysctl(name):
+    return subprocess.run(["sysctl", "-n", name], capture_output=True, text=True).stdout.strip()
+
+
+def _disk_bytes():
+    out = subprocess.run(
+        ["ioreg", "-c", "IOBlockStorageDriver", "-r", "-w", "0"],
+        capture_output=True, text=True,
+    ).stdout
+    r = sum(int(x) for x in re.findall(r'"Bytes \(Read\)"=(\d+)', out))
+    w = sum(int(x) for x in re.findall(r'"Bytes \(Write\)"=(\d+)', out))
+    return r, w
+
+
+def sys_sampler():
+    sysinfo.update(chip=_sysctl("machdep.cpu.brand_string"), cpu_cores=int(_sysctl("hw.ncpu") or 0))
+    out = subprocess.run(["ioreg", "-r", "-c", "IOAccelerator", "-l"], capture_output=True, text=True).stdout
+    m = re.search(r'"gpu-core-count" ?= ?(\d+)', out)
+    sysinfo["gpu_cores"] = int(m.group(1)) if m else None
+    prev = (time.time(), *_disk_bytes())
+    while True:
+        try:
+            top = subprocess.run(["top", "-l", "2", "-n", "0", "-s", "1"], capture_output=True, text=True).stdout
+            cpu = re.findall(r"CPU usage: ([\d.]+)% user, ([\d.]+)% sys", top)
+            out = subprocess.run(["ioreg", "-r", "-c", "IOAccelerator", "-d", "1"], capture_output=True, text=True).stdout
+            gpu = re.search(r'"Device Utilization %"=(\d+)', out)
+            now = (time.time(), *_disk_bytes())
+            dt = max(0.01, now[0] - prev[0])
+            with lock:
+                sysinfo.update(
+                    cpu_util=round(float(cpu[-1][0]) + float(cpu[-1][1]), 1) if cpu else None,
+                    gpu_util=int(gpu.group(1)) if gpu else None,
+                    disk_read_mbs=round((now[1] - prev[1]) / 1e6 / dt, 1),
+                    disk_write_mbs=round((now[2] - prev[2]) / 1e6 / dt, 1),
+                )
+            prev = now
+        except Exception as e:
+            add_log(f"== panel: system sampler error {e!r}")
+        time.sleep(1)
+
+
+def sampler():
+    while True:
+        try:
+            host = memory.host_memory()
+            with lock:
+                cfg = engine["config"] or load_settings()
+                own = engine["state"] in ("loading", "ready")
+            port = cfg["port"]
+            st = fetch_status(port)
+            with lock:
+                last_status.update(data=st, port=port, external=bool(st) and not own)
+                s = summarize(st)
+                history.append({
+                    "t": time.time(),
+                    "reclaimable": host["reclaimable_mib"],
+                    "swap": host["swap_used_mib"],
+                    "pressure": host["pressure"],
+                    "current": s and s["current_mib"],
+                    "peak": s and s["peak_mib"],
+                    "decode_hit": s and s["decode_hit"],
+                    "read_bytes": s and s["read_bytes"],
+                    "gpu": sysinfo["gpu_util"],
+                    "cpu": sysinfo["cpu_util"],
+                    "disk_read": sysinfo["disk_read_mbs"],
+                    "thermal": s and s["thermal"],
+                })
+                if own and engine["state"] == "ready" and engine["proc"] and engine["proc"].poll() is not None:
+                    engine.update(state="error", proc=None, error="Engine exited unexpectedly — check Logs.")
+        except Exception as e:
+            add_log(f"== panel: sampler error {e!r}")
+        time.sleep(2)
+
+
+def state_json():
+    host = memory.host_memory()
+    auto, fits = memory.auto_budget(host["reclaimable_mib"], host=host)
+    with lock:
+        e = {k: v for k, v in engine.items() if k != "proc"}
+        e["pid"] = engine["proc"].pid if engine["proc"] else None
+        s = load_settings()
+        return {
+            "version": SPARROW_VERSION,
+            "engine": e,
+            "settings": s,
+            "host": host,
+            "auto_budget": {
+                "mib": auto,
+                "fits": fits,
+                "min": memory.MIN_BUDGET_MIB,
+                "max": memory.max_budget_for_host(host["total_mib"]),
+            },
+            "status": summarize(last_status["data"]),
+            "external": last_status["external"],
+            "status_port": last_status["port"],
+            "history": list(history),
+            "requests": list(requests),
+            "contexts": CONTEXTS,
+            "model": (e.get("config") or s).get("model", DEFAULT_MODEL),
+            "efforts": EFFORTS,
+            "delta_max": DELTA_MAX,
+            "sys": dict(sysinfo),
+            "panel_started": PANEL_STARTED,
+        }
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def send(self, code, body, ctype="application/json"):
+        data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype + "; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path in ("/", "/index.html"):
+            return self.send(200, (HERE / "index.html").read_bytes(), "text/html")
+        if self.path == "/api/state":
+            return self.send(200, state_json())
+        if self.path.startswith("/api/logs"):
+            with lock:
+                return self.send(200, {"lines": list(log_ring)})
+        self.send(404, {"error": "not found"})
+
+    def do_POST(self):
+        origin = self.headers.get("Origin")
+        if origin and origin != f"http://{self.headers.get('Host')}":
+            return self.send(403, {"ok": False, "message": "forbidden origin"})
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            return self.send(400, {"ok": False, "message": "invalid JSON"})
+        if self.path == "/api/chat":
+            return self.proxy_chat(body)
+        if self.path in ("/api/load", "/api/reload", "/api/settings"):
+            cfg = {**load_settings(), **{k: body[k] for k in DEFAULTS if k in body}}
+            try:
+                cfg["cache_delta"] = round(float(cfg.get("cache_delta") or 0), 2)
+            except (TypeError, ValueError):
+                return self.send(400, {"ok": False, "message": "Cache bias δ must be a number (e.g. 0.3)."})
+            if not 0 <= cfg["cache_delta"] <= DELTA_MAX:
+                return self.send(400, {"ok": False, "message": f"Cache bias δ must be between 0 and {DELTA_MAX:g}."})
+            try:
+                cfg["ahead_cap"] = int(cfg.get("ahead_cap", 1))
+                if not 0 <= cfg["ahead_cap"] <= 8:
+                    raise ValueError
+            except (TypeError, ValueError):
+                return self.send(400, {"ok": False, "message": "Decode ahead cap must be an integer between 0 and 8."})
+            cfg["prefill_swap"] = bool(cfg.get("prefill_swap", True))
+            cfg["vision"] = bool(cfg.get("vision"))
+            try:
+                cfg["port"] = int(cfg["port"])
+            except (TypeError, ValueError):
+                return self.send(400, {"ok": False, "message": "Port must be an integer."})
+            if not 1024 <= cfg["port"] <= 65535 or cfg["port"] == PANEL_PORT:
+                return self.send(400, {"ok": False, "message": "Port must be 1024-65535 and differ from the panel port."})
+            if self.path == "/api/settings":
+                if cfg.get("default_effort", "") not in EFFORTS:
+                    return self.send(400, {"ok": False, "message": "Default effort must be none, low, high, xhigh, or empty."})
+                save_settings(cfg)
+                return self.send(200, {"ok": True, "message": "Saved (takes effect on next load)."})
+            if self.path == "/api/reload" and engine["state"] in ("loading", "ready", "error"):
+                do_unload()
+                time.sleep(2)
+            ok, msg = do_load(cfg)
+            return self.send(200 if ok else 409, {"ok": ok, "message": msg})
+        if self.path == "/api/unload":
+            ok, msg = do_unload()
+            return self.send(200 if ok else 409, {"ok": ok, "message": msg})
+        self.send(404, {"ok": False, "message": "not found"})
+
+    def proxy_chat(self, body):
+        with lock:
+            cfg = engine["config"] or load_settings()
+            port = cfg["port"]
+            model_name = cfg.get("model", DEFAULT_MODEL)
+        body["stream"] = True
+        body.setdefault("stream_options", {"include_usage": True})
+        body["model"] = model_name
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/chat/completions",
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            up = urllib.request.urlopen(req, timeout=900)
+        except urllib.error.HTTPError as e:
+            return self.send(e.code, {"ok": False, "message": e.read().decode("utf-8", "replace")[:500]})
+        except Exception as e:
+            return self.send(502, {"ok": False, "message": f"Cannot reach Sparrow engine on port {port}: {e}"})
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        finish = None
+        try:
+            for line in up:
+                self.wfile.write(line)
+                self.wfile.flush()
+                if line.startswith(b"data: {") and b'"finish_reason":"' in line.replace(b" ", b""):
+                    try:
+                        for ch in json.loads(line[6:]).get("choices") or []:
+                            finish = ch.get("finish_reason") or finish
+                    except ValueError:
+                        pass
+        except (BrokenPipeError, ConnectionResetError):
+            finish = "cancelled"
+        finally:
+            up.close()
+            if finish and finish != "cancelled":
+                with lock:
+                    chat_finish.append((time.time(), finish))
+
+
+PANEL_PORT = 8787
+PANEL_STARTED = time.time()
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if "--port" in args:
+        PANEL_PORT = int(args[args.index("--port") + 1])
+    keep = "--keep-engine" in args
+    srv = ThreadingHTTPServer(("127.0.0.1", PANEL_PORT), Handler)
+    threading.Thread(target=sampler, daemon=True).start()
+    threading.Thread(target=sys_sampler, daemon=True).start()
+    print(
+        f"Sparrow panel: http://127.0.0.1:{PANEL_PORT}  "
+        f"(Ctrl-C to quit{'' if keep else '; unloads the engine it started'})",
+        flush=True,
+    )
+
+    def quit_(*_):
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, quit_)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    if not keep and engine["proc"]:
+        print("Unloading Sparrow engine...", flush=True)
+        do_unload()

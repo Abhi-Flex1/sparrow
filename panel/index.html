@@ -1,0 +1,1007 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sparrow</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root {
+  --bg: #f7f8fa; --card: #ffffff; --line: #e7e9ee; --line2: #eef0f3; --text: #16181d; --muted: #6b7180; --faint: #a3a8b4;
+  --accent: #1aa874; --accent-soft: #e6f6ef; --blue: #3b82f6; --blue-soft: #e8f0fe; --warn: #d99a1b; --warn-soft: #fbf1dc;
+  --bad: #e0524c; --bad-soft: #fcebea; --shadow: 0 1px 2px rgba(16,24,40,.04), 0 2px 8px rgba(16,24,40,.04);
+  --mono: ui-monospace, "SF Mono", Menlo, monospace; color-scheme: light;
+}
+:root[data-theme=dark] {
+  --bg: #0f1114; --card: #171a1f; --line: #262a31; --line2: #1f2329; --text: #eceef2; --muted: #9399a6; --faint: #5d6370;
+  --accent: #2fc28a; --accent-soft: #14382b; --blue: #5b9dff; --blue-soft: #172a45; --warn: #e8b04a; --warn-soft: #3a2e14;
+  --bad: #ff6b6b; --bad-soft: #3d1c1c; --shadow: none; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif; }
+button { font: inherit; color: inherit; }
+svg.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
+
+/* top bar */
+header.top { white-space: nowrap; position: sticky; top: 0; z-index: 20; height: 60px; display: flex; align-items: center; gap: 20px; padding: 0 16px;
+         background: var(--card); border-bottom: 1px solid var(--line); }
+.brand { display: inline-flex; align-items: center; gap: 8px; }
+.logo { font-weight: 800; font-size: 19px; letter-spacing: -.3px; }
+.badge { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); letter-spacing: .2px; }
+.seg { display: inline-flex; gap: 2px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; }
+.seg button { white-space: nowrap; border: 0; background: none; padding: 6px 14px; border-radius: 9px; color: var(--muted); cursor: pointer; display: flex; gap: 7px; align-items: center; }
+.seg button.on { background: var(--card); color: var(--text); font-weight: 600; box-shadow: var(--shadow), 0 0 0 1px var(--line); }
+.spacer { flex: 1; }
+.pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 12px; border-radius: 999px; font-size: 13px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); white-space: nowrap; }
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pill.idle { color: var(--text); } .pill.idle::before { background: var(--muted); }
+.pill.reading, .pill.loading { color: var(--blue); background: var(--blue-soft); border-color: transparent; }
+.pill.generating { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.pill.queued, .pill.unloading { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
+.pill.error { color: var(--bad); background: var(--bad-soft); border-color: transparent; }
+.pill.unloaded { color: var(--faint); }
+.btn { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 7px 20px; font-weight: 600; cursor: pointer; box-shadow: var(--shadow); }
+.btn:hover { border-color: var(--faint); }
+.btn.primary { background: var(--accent); color: #fff; border-color: transparent; }
+.btn:disabled { opacity: .45; cursor: default; }
+.icon-btn { border: 0; background: none; padding: 8px; border-radius: 10px; cursor: pointer; color: var(--muted); }
+.icon-btn:hover { background: var(--bg); color: var(--text); }
+.icon-btn svg.i { width: 19px; height: 19px; }
+.lang-btn { border: 1px solid var(--line); background: var(--bg); border-radius: 10px; padding: 5px 10px; font-size: 12px; font-weight: 600; color: var(--muted); cursor: pointer; }
+.lang-btn:hover { color: var(--text); border-color: var(--faint); }
+
+.view { display: none; } .view.on { display: block; }
+
+/* chat */
+#chat.on { display: flex; flex-direction: column; height: calc(100vh - 60px); }
+#msgs { flex: 1; overflow-y: auto; padding: 28px 16px 12px; }
+.thread { max-width: 860px; margin: 0 auto; }
+.hero { text-align: center; margin-top: 15vh; }
+.hero h1 { font-size: 40px; font-weight: 800; letter-spacing: -1px; margin: 0 0 10px; }
+.hero p { color: var(--muted); margin: 0; font-size: 15px; }
+.hero .warn { margin-top: 18px; color: var(--warn); }
+.msg { margin: 0 0 22px; }
+.msg.user { display: flex; justify-content: flex-end; }
+.msg.user .bubble { background: var(--card); border: 1px solid var(--line); border-radius: 16px 16px 4px 16px; padding: 10px 14px; max-width: 80%; white-space: pre-wrap; box-shadow: var(--shadow); }
+.msg.assistant .body { line-height: 1.7; }
+.msg .body p { margin: 0 0 10px; } .msg .body h3 { margin: 14px 0 8px; font-size: 16px; }
+.msg .body ul, .msg .body ol { margin: 0 0 10px; padding-left: 22px; }
+.msg .body pre { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow-x: auto; font: 12.5px/1.5 var(--mono); }
+.msg .body code { font: 12.5px var(--mono); background: var(--bg); padding: 1px 5px; border-radius: 5px; }
+.msg .body pre code { background: none; padding: 0; }
+details.think { border-left: 3px solid var(--line); padding: 2px 0 2px 12px; margin-bottom: 10px; color: var(--muted); }
+details.think summary { cursor: pointer; font-size: 13px; list-style: none; }
+details.think summary::before { content: "▸ "; } details.think[open] summary::before { content: "▾ "; }
+details.think .tbody { white-space: pre-wrap; font-size: 13px; margin-top: 6px; }
+.meta { color: var(--faint); font-size: 12px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.meta.err { color: var(--bad); }
+.cursor > :last-child::after, .cursor:empty::after { content: "▍"; color: var(--accent); animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.composer-wrap { padding: 8px 16px 22px; }
+.composer { max-width: 1150px; margin: 0 auto; background: var(--card); border: 1.5px solid var(--blue); border-radius: 18px; padding: 12px 14px 10px; box-shadow: 0 6px 24px rgba(16,24,40,.06); }
+.composer textarea { width: 100%; border: 0; outline: 0; resize: none; background: none; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; color: var(--text); min-height: 44px; max-height: 240px; }
+.composer .bar { display: flex; align-items: center; gap: 4px; }
+.chip { display: inline-flex; gap: 7px; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 6px 12px; background: var(--card); cursor: pointer; font-weight: 600; font-size: 13px; }
+.hint { color: var(--muted); font-size: 12px; }
+.send { width: 42px; height: 42px; border-radius: 12px; border: 0; background: var(--accent); color: #fff; cursor: pointer; display: grid; place-items: center; margin-left: 12px; }
+.send.stop { background: var(--text); color: var(--bg); }
+.send:disabled { opacity: .4; cursor: default; }
+.send svg.i { width: 19px; height: 19px; }
+
+/* drawer */
+.scrim { position: fixed; inset: 0; background: rgba(15,17,20,.25); z-index: 30; display: none; }
+.scrim.on { display: block; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 380px; max-width: 92vw; background: var(--card); border-left: 1px solid var(--line); z-index: 31;
+          transform: translateX(100%); transition: transform .2s; display: flex; flex-direction: column; }
+.drawer.open { transform: none; }
+.drawer .dhead { padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 16px; border-bottom: 1px solid var(--line); }
+.drawer .content { padding: 18px 20px; overflow-y: auto; flex: 1; }
+.field { margin-bottom: 18px; }
+.field .row1 { display: flex; justify-content: space-between; font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+.field .row1 span { font-weight: 400; color: var(--muted); }
+.field .sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.segs { display: flex; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 3px; }
+.segs button { flex: 1; border: 0; background: none; padding: 6px; border-radius: 9px; cursor: pointer; color: var(--muted); }
+.segs button.on { background: var(--card); color: var(--text); font-weight: 700; box-shadow: var(--shadow), 0 0 0 1px var(--line); }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+.input { width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; background: var(--card); color: var(--text); font: inherit; }
+.input:disabled { opacity: .5; }
+.switch { position: relative; width: 40px; height: 24px; flex: none; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch span { position: absolute; inset: 0; background: var(--line); border-radius: 999px; transition: .15s; cursor: pointer; }
+.switch span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: .15s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+.switch input:checked + span { background: var(--accent); } .switch input:checked + span::after { left: 19px; }
+.toggle-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+.toggle-row b { font-size: 13px; } .toggle-row div div { color: var(--muted); font-size: 12px; }
+
+/* monitor */
+.page { max-width: 1960px; margin: 0 auto; padding: 22px 16px 40px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 20px 22px; }
+.card h2 { font-size: 16px; font-weight: 700; margin: 0; }
+.state-card { margin-bottom: 22px; }
+.state-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chips .pill { font-size: 12px; padding: 2px 10px; opacity: .45; }
+.chips .pill.cur { opacity: 1; font-weight: 600; }
+.state-sub { display: flex; justify-content: space-between; gap: 16px; margin-top: 12px; font-size: 13px; }
+.state-sub .right { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.progress { height: 6px; background: var(--line2); border-radius: 99px; margin-top: 14px; overflow: hidden; }
+.progress > div { height: 100%; background: var(--blue); border-radius: 99px; transition: width .5s; }
+.grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 18px; margin-bottom: 22px; }
+@media (max-width: 1400px) { .grid { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 800px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+.m .k { color: var(--muted); display: flex; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 10px; }
+.m .big { font-size: 32px; font-weight: 800; letter-spacing: -.8px; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.m .big small { font-size: 13px; font-weight: 500; color: var(--muted); letter-spacing: 0; margin-left: 3px; }
+.m .s { color: var(--muted); font-size: 12px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.m .two { display: flex; justify-content: space-between; gap: 10px; }
+.m .two > div:last-child { text-align: right; }
+.m .two .s { white-space: nowrap; }
+.m .name { font-weight: 700; font-size: 15px; margin-bottom: 2px; word-break: break-all; }
+.kv { display: grid; grid-template-columns: 1fr auto; row-gap: 5px; font-size: 12.5px; margin-top: 12px; font-variant-numeric: tabular-nums; }
+.kv > :nth-child(odd) { color: var(--muted); }
+.spark { width: 100%; height: 44px; display: block; margin-top: 12px; }
+.lower { display: grid; grid-template-columns: minmax(320px, 1fr) 2.4fr; gap: 22px; margin-bottom: 22px; }
+@media (max-width: 1100px) { .lower { grid-template-columns: 1fr; } }
+.donut-wrap { display: grid; place-items: center; margin: 24px 0 26px; position: relative; }
+.donut-wrap .c { position: absolute; text-align: center; }
+.donut-wrap .c b { font-size: 26px; font-weight: 800; display: block; }
+.donut-wrap .c span { color: var(--muted); font-size: 12px; }
+.legend { display: grid; grid-template-columns: 1fr auto; row-gap: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.legend .sw { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 9px; vertical-align: -1px; }
+.legend > :nth-child(even) { color: var(--muted); }
+.barrow { margin-top: 22px; }
+.barrow .t { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.barrow .t span { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hbar { position: relative; height: 6px; background: var(--line2); border-radius: 99px; }
+.hbar > div { height: 100%; border-radius: 99px; background: var(--accent); }
+.hbar .mark { position: absolute; top: -4px; width: 2px; height: 14px; background: var(--bad); border-radius: 1px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { color: var(--muted); font-size: 12px; font-weight: 500; letter-spacing: .3px; text-align: right; padding: 20px 10px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { text-align: right; padding: 13px 10px; border-bottom: 1px solid var(--line2); white-space: nowrap; }
+.tablewrap { overflow-x: auto; }
+.eff th, .eff td { text-align: left; padding: 8px 10px; white-space: normal; font-size: 13px; }
+th:nth-child(-n+2), td:nth-child(-n+2) { text-align: left; }
+.tag { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--bg); border: 1px solid var(--line); }
+.tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.tag.warn { color: var(--warn); } .tag.bad { color: var(--bad); }
+.foot { color: var(--muted); font-size: 13px; margin-top: 16px; }
+.cache-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; margin: 0 0 20px; }
+.kv2 { display: grid; grid-template-columns: 200px 1fr; row-gap: 10px; font-size: 13.5px; }
+.kv2 > :nth-child(odd) { color: var(--muted); }
+details.logs { margin-top: 22px; }
+details.logs summary { cursor: pointer; font-weight: 700; }
+pre.log { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; font: 12px/1.45 var(--mono); white-space: pre-wrap; word-break: break-all; max-height: 50vh; overflow: auto; margin: 12px 0 0; }
+pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
+
+/* about / settings */
+.narrow { max-width: 1105px; margin: 0 auto; padding: 24px 16px 60px; display: flex; flex-direction: column; gap: 22px; }
+.info { display: grid; grid-template-columns: 190px 1fr; row-gap: 12px; margin-top: 18px; font-size: 14px; }
+.info > :nth-child(odd) { color: var(--muted); }
+.copy { font-family: var(--mono); font-size: 13.5px; }
+.copy button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 2px 6px; vertical-align: -2px; }
+.lead { color: var(--muted); font-size: 14.5px; margin: 10px 0 0; }
+.setrow { display: grid; grid-template-columns: 1fr 390px; gap: 24px; align-items: center; padding: 10px 0; }
+@media (max-width: 820px) { .setrow { grid-template-columns: 1fr; gap: 8px; } }
+.setrow .d { font-size: 13.5px; } .setrow code { display: inline-block; font: 12px var(--mono); color: var(--muted); margin-top: 2px; }
+.setrow .ctl { display: flex; gap: 8px; align-items: center; }
+.card .head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.card .head .hint { font-size: 12.5px; }
+.actions { display: flex; gap: 10px; align-items: center; margin-top: 14px; }
+.msgline { font-size: 13px; } .msgline.ok { color: var(--accent); } .msgline.bad { color: var(--bad); }
+.credits { text-align: center; color: var(--muted); font-size: 12.5px; padding-top: 4px; }
+.credits a { color: var(--accent); text-decoration: none; }
+.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 10px; font-size: 13px; z-index: 50; opacity: 0; transition: opacity .2s; pointer-events: none; }
+.toast.on { opacity: 1; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7 14l3-4 3 5 2-3 2 2"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 18a9 9 0 1 1 16 0"/><path d="M12 14l4-5"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5"/></symbol>
+  <symbol id="i-temp" viewBox="0 0 24 24"><path d="M14 14.8V5a2 2 0 1 0-4 0v9.8a4 4 0 1 0 4 0z"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></symbol>
+  <symbol id="i-disk" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15h.01M11 15h6"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></symbol>
+</svg>
+
+<header class="top">
+  <span class="brand"><span class="logo">Sparrow</span><span class="badge">16GB</span></span>
+  <nav class="seg" id="nav">
+    <button data-v="chat"><svg class="i"><use href="#i-chat"/></svg><span data-t="nav_chat">Chat</span></button>
+    <button data-v="monitor"><svg class="i"><use href="#i-monitor"/></svg><span data-t="nav_monitor">Monitor</span></button>
+    <button data-v="about"><svg class="i"><use href="#i-info"/></svg><span data-t="nav_about">Settings</span></button>
+  </nav>
+  <span class="spacer"></span>
+  <span class="pill unloaded" id="pill">Unloaded</span>
+  <button class="btn" id="mainBtn" style="min-width:110px">Load</button>
+  <button class="lang-btn" id="langBtn" title="Switch language / 切换语言">中文</button>
+  <button class="icon-btn" id="themeBtn" title="Toggle theme"><svg class="i"><use href="#i-moon"/></svg></button>
+</header>
+
+<!-- ============ Chat ============ -->
+<section class="view" id="chat">
+  <div id="msgs"><div class="thread" id="thread"></div></div>
+  <div class="composer-wrap">
+    <form class="composer" id="composer">
+      <textarea id="input" placeholder="Ask anything..." rows="2" aria-label="Message"></textarea>
+      <div class="bar">
+        <button type="button" class="icon-btn" id="newChat"><svg class="i"><use href="#i-plus"/></svg></button>
+        <button type="button" class="icon-btn" id="saveChat"><svg class="i"><use href="#i-down"/></svg></button>
+        <button type="button" class="chip" id="openSettings"><svg class="i"><use href="#i-gear"/></svg><span data-t="chat_settings">Chat settings</span></button>
+        <span class="spacer"></span>
+        <span class="hint" data-t="shift_enter">Shift+Enter for newline</span>
+        <button type="submit" class="send" id="sendBtn"><svg class="i"><use href="#i-send"/></svg></button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<aside class="drawer" id="drawer">
+  <div class="dhead"><span data-t="chat_settings">Chat settings</span><button class="icon-btn" id="closeDrawer"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="content">
+    <div class="field"><div class="row1"><span style="color:var(--text);font-weight:600" data-t="reasoning">Reasoning</span> <span id="effortNote"></span></div>
+      <div class="segs" id="effortSeg"><button data-v="none" data-t="eff_none">Off</button><button data-v="low" data-t="eff_low">Low</button><button data-v="high" data-t="eff_high">High</button><button data-v="xhigh" data-t="eff_xhigh">Max</button></div>
+      <div class="sub" data-t="reasoning_sub">Higher reasoning takes longer; Off answers directly.</div></div>
+    <div class="field"><div class="row1"><span style="color:var(--text);font-weight:600" data-t="temperature">Temperature</span> <span id="tempV"></span></div><input type="range" id="temp" min="0" max="2" step="0.05">
+      <div class="sub" data-t="temp_sub">0 = greedy deterministic decoding</div></div>
+    <div class="field"><div class="row1"><span style="color:var(--text);font-weight:600">Top-p</span> <span id="toppV"></span></div><input type="range" id="topp" min="0.05" max="1" step="0.05"></div>
+    <div class="field"><div class="row1"><span style="color:var(--text);font-weight:600">Top-k</span> <span id="topkV"></span></div><input type="range" id="topk" min="1" max="100" step="1"></div>
+    <div class="field"><div class="row1"><span style="color:var(--text);font-weight:600" data-t="max_tokens">Max tokens</span> <span data-t="blank_unlimited">Blank = until EOS</span></div><input class="input" id="maxTok" inputmode="numeric"></div>
+    <div class="field"><div class="row1"><span style="color:var(--text);font-weight:600" data-t="seed">Seed</span> <span data-t="blank_random">Blank = random</span></div><input class="input" id="seed" inputmode="numeric"></div>
+    <div class="toggle-row"><div><b data-t="show_think">Show reasoning trace</b><div data-t="show_think_sub">Expanded while thinking, collapsed when done</div></div><label class="switch"><input type="checkbox" id="showThink"><span></span></label></div>
+    <div class="actions"><button class="btn" id="resetChatSettings" data-t="reset_defaults">Reset defaults</button></div>
+  </div>
+</aside>
+<div class="scrim" id="scrim"></div>
+
+<!-- ============ Monitor ============ -->
+<section class="view" id="monitor">
+<div class="page">
+  <div class="card state-card">
+    <div class="state-top"><h2 data-t="engine_status">Engine status</h2><div class="chips" id="chips"></div></div>
+    <div class="state-sub"><span id="stateText">—</span><span class="right" id="lastText"></span></div>
+    <div class="progress"><div id="stateBar" style="width:0"></div></div>
+  </div>
+  <div class="grid" id="cards"></div>
+  <div class="lower">
+    <div class="card">
+      <h2 data-t="context_usage">Context & memory</h2>
+      <div class="donut-wrap"><svg id="donut" width="170" height="170" viewBox="0 0 170 170"></svg><div class="c"><b id="ctxPct">—</b><span id="ctxSub"></span></div></div>
+      <div class="legend" id="ctxLegend"></div>
+      <div id="bars"></div>
+    </div>
+    <div class="card">
+      <h2 data-t="recent_requests">Recent requests</h2>
+      <div class="tablewrap"><table><thead><tr id="reqHead"></tr></thead><tbody id="reqBody"></tbody></table></div>
+      <div class="foot" id="reqFoot"></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="head"><h2 data-t="session_cache">Prefix & session cache</h2><span class="hint" id="cacheHint"></span></div>
+    <div class="cache-grid" id="cacheBars"></div>
+    <div class="kv2" id="cacheKv"></div>
+    <div class="foot" data-t="cache_foot">Multi-turn conversations reuse cached KV state without re-reading the prompt; least recently used states are evicted when full.</div>
+  </div>
+  <details class="logs card" id="logsBox"><summary data-t="engine_logs">Engine logs</summary>
+    <div style="margin-top:10px"><label class="hint"><input type="checkbox" id="onlyErr"> <span data-t="only_err">Errors and panel messages only</span></label></div>
+    <pre class="log" id="logBox"></pre></details>
+</div>
+</section>
+
+<!-- ============ Settings & About ============ -->
+<section class="view" id="about">
+<div class="narrow">
+  <div class="card"><h2 data-t="model_engine">Model & engine</h2><div class="info" id="infoModel"></div></div>
+  <div class="card"><h2 data-t="this_mac">This Mac</h2><div class="info" id="infoMac"></div></div>
+  <div class="card"><h2 data-t="connect_tools">Connect your tools</h2><p class="lead" data-t="connect_lead">Any OpenAI- or Anthropic-compatible client works out of the box.</p><div class="info" id="infoConn"></div>
+    <h3 style="margin:18px 0 6px;font-size:15px" data-t="effort_api_title">Per-request reasoning effort</h3>
+    <p class="hint" style="margin:0 0 8px" data-t="effort_api_desc">Per-request settings take precedence over the default effort below. Qwen4 distinguishes four tiers.</p>
+    <div class="tablewrap"><table class="eff"><thead><tr id="effHead"></tr></thead><tbody id="effBody"></tbody></table></div>
+  </div>
+  <div class="card"><h2 data-t="appearance">Preferences</h2>
+    <div class="setrow"><div class="d"><span data-t="theme_label">Theme</span><br><code data-t="theme_sub">Follow system light / dark mode by default</code></div>
+      <div class="ctl"><select class="input" id="themeSel"><option value="auto" data-t="theme_auto">System</option><option value="light" data-t="theme_light">Light</option><option value="dark" data-t="theme_dark">Dark</option></select></div></div>
+    <div class="setrow"><div class="d"><span data-t="lang_label">Language</span><br><code data-t="lang_sub">Default English; switches immediately</code></div>
+      <div class="ctl"><select class="input" id="langSel"><option value="en">English</option><option value="zh">简体中文</option></select></div></div>
+    <div class="setrow"><div class="d"><span data-t="apikey_label">API key</span><br><code data-t="apikey_sub">No key is required locally; clients may pass any non-empty string</code></div>
+      <div class="ctl"><span class="hint" data-t="not_required">Not required</span></div></div>
+  </div>
+  <div class="card">
+    <div class="head"><h2 data-t="load_settings">Engine launch settings</h2><span class="hint">panel/settings.json</span></div>
+    <p class="hint" style="margin:8px 0 6px" data-t="load_settings_sub">Saved locally and applied on the next Load. Leave optional fields blank for defaults.</p>
+    <form id="cfgForm" onsubmit="return false">
+      <div class="setrow"><div class="d"><span data-t="cfg_model">Model ID (Hugging Face or display name)</span><br><code>--model</code></div>
+        <div class="ctl"><input class="input" name="model" id="cModel" placeholder="unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS"></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_model_dir">Local GGUF file or model directory (optional)</span><br><code>--model-dir</code></div>
+        <div class="ctl"><input class="input" name="model_dir" id="cModelDir" placeholder="Blank = download / reuse HF cache"></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_draft">Local DFlash2 draft model (optional)</span><br><code>--draft-model</code></div>
+        <div class="ctl"><input class="input" name="draft_model" id="cDraft" placeholder="Blank = auto-select matching draft"></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_delta">Cache-aware routing bias δ: prefers experts already resident in RAM during decode (0 = exact routing, 0.3 recommended)</span><br><code>SPLASH_CACHE_DELTA</code>
+          <details class="hint" style="margin-top:4px"><summary data-t="delta_more">How δ works</summary>
+            <p style="margin:6px 0" data-t="delta_p1">Each token routes 8 of 256 experts per layer. On a 16GB Mac, ~25.8% of experts stay resident in unified memory and the rest stream from SSD.</p>
+            <p style="margin:6px 0" data-t="delta_p2">δ adds a small logit bonus only during top-8 selection for resident experts; selected weights remain unbiased. At δ=0.3 on 16GB M3, decode hits ~90% cache and 27.5 tok/s while preserving quality.</p>
+          </details></div>
+        <div class="ctl"><div class="segs" id="deltaSeg" style="width:150px;flex:none"><button type="button" data-v="0">0</button><button type="button" data-v="0.3">0.3</button><button type="button" data-v="0.5">0.5</button></div><input class="input" name="cache_delta" id="cDelta" type="number" min="0" max="1" step="0.05" inputmode="decimal"></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_swap">Prefill↔Decode memory swap (Stage B3): loans idle prefill scratch to decode expert cache with zero extra peak RAM</span><br><code>SPLASH_PREFILL_SWAP</code></div>
+        <div class="ctl"><select class="input" name="prefill_swap" id="cSwap"><option value="1" data-t="opt_on_rec">On (recommended)</option><option value="0" data-t="opt_off">Off</option></select></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_mem">Memory budget: Auto sizes to macOS reclaimable headroom and steps down by 256 MiB if refused</span><br><code>--max-memory</code><div class="hint" id="autoHint" style="margin-top:4px"></div></div>
+        <div class="ctl"><div class="segs" id="memSeg" style="width:150px;flex:none"><button type="button" data-v="auto" data-t="mem_auto">Auto</button><button type="button" data-v="manual" data-t="mem_manual">Manual</button></div><input class="input" name="manual_memory" id="cManual" placeholder="7424M"></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_ctx">Context length (96K fits comfortably in 7.4G budget with ~5.8–6.0 GB peak RAM)</span><br><code>--max-context</code></div>
+        <div class="ctl"><input class="input" name="context" id="cContext" list="ctxList"><datalist id="ctxList"></datalist></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_vision">Vision input (off saves ~860 MiB for more resident experts)</span><br><code>--language-only / --mmproj</code></div>
+        <div class="ctl"><select class="input" name="vision" id="cVision"><option value="0" data-t="vis_off">Off (text-only, recommended)</option><option value="1" data-t="vis_on">On (enable vision)</option></select></div></div>
+      <div class="setrow" id="mmprojRow"><div class="d"><span data-t="cfg_mmproj">Local mmproj GGUF path (optional when Vision is on)</span><br><code>--mmproj</code></div>
+        <div class="ctl"><input class="input" name="mmproj" id="cMmproj" placeholder="Optional path to mmproj-*.gguf"></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_port">API server port</span><br><code>--port</code></div>
+        <div class="ctl"><input class="input" name="port" id="cPort" inputmode="numeric"></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_effort">Default reasoning effort</span><br><code>--default-reasoning-effort</code></div>
+        <div class="ctl"><select class="input" name="default_effort" id="cEffort"><option value="" data-t="eff_default">Model default</option><option value="none">none</option><option value="low">low</option><option value="high">high</option><option value="xhigh">xhigh</option></select></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_budget">Max reasoning tokens per request (blank = unlimited)</span><br><code>--thinking-token-budget</code></div>
+        <div class="ctl"><input class="input" name="thinking_budget" id="cBudget" inputmode="numeric"></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_idle">Idle memory release (e.g. 10m, 1h, off; blank = 600s default)</span><br><code>--idle-release</code></div>
+        <div class="ctl"><input class="input" name="idle_release" id="cIdle"></div></div>
+      <div class="actions"><button class="btn primary" id="saveCfg" data-t="save">Save</button><button class="btn" id="saveLoad" data-t="save_load">Save & Load</button><span class="msgline" id="cfgMsg"></span></div>
+    </form>
+  </div>
+  <div class="card"><h2 data-t="load_attempts">Startup budget attempts</h2>
+    <div class="tablewrap"><table><thead><tr id="attHead"></tr></thead><tbody id="attBody"></tbody></table></div></div>
+  <div class="credits" id="credits"></div>
+</div>
+</section>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const fmt = (v, d = 0) => v == null || isNaN(v) || !isFinite(v) ? "—" : Number(v).toLocaleString("en-US", {maximumFractionDigits: d, minimumFractionDigits: d});
+const kfmt = v => v == null ? "—" : v >= 1000 ? (v / 1024).toFixed(v >= 10240 ? 0 : 1).replace(/\.0$/, "") + "K" : String(v);
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const toast = t => { $("toast").textContent = t; $("toast").classList.add("on"); setTimeout(() => $("toast").classList.remove("on"), 1800); };
+
+const I18N = {
+  en: {
+    nav_chat: "Chat", nav_monitor: "Monitor", nav_about: "Settings",
+    load: "Load", unload: "Unload", save: "Save", save_load: "Save & Load", save_reload: "Save & Reload",
+    chat_placeholder: "Ask anything...", chat_settings: "Chat settings", shift_enter: "Shift+Enter for newline",
+    new_chat: "New chat", save_chat: "Export chat (Markdown)", send: "Send", stop: "Stop", close: "Close",
+    reasoning: "Reasoning", reasoning_sub: "Higher reasoning takes longer; Off answers directly.",
+    eff_none: "Off", eff_low: "Low", eff_high: "High", eff_xhigh: "Max", eff_default: "Model default",
+    temperature: "Temperature", temp_sub: "0 = greedy deterministic decoding",
+    max_tokens: "Max tokens", blank_unlimited: "Blank = until EOS", seed: "Seed", blank_random: "Blank = random",
+    show_think: "Show reasoning trace", show_think_sub: "Expanded while thinking, collapsed when done",
+    reset_defaults: "Reset defaults",
+    hero_title: "Ask anything", hero_sub: "Running Qwen4-35B-A3B locally on your Mac with Sparrow — private and low-memory.",
+    hero_loading: "Model is loading...", hero_unloaded: "Model is not loaded yet. Click Load in the top right.",
+    thinking_live: "Thinking...", thinking_done: "Reasoning", sec: "s",
+    err_not_loaded: "Model is not loaded yet", no_chat_save: "No conversation to export",
+    stopped: "Stopped", hit_limit: "Reached max tokens", ttft: "TTFT",
+    ph_idle: "Idle", ph_idle_ext: "Idle (external)", ph_unloaded: "Unloaded", ph_loading: "Loading",
+    ph_unloading: "Unloading", ph_reading: "Prefill", ph_generating: "Decoding", ph_queued: "Queued", ph_error: "Error",
+    engine_status: "Engine status", context_usage: "Context & memory", recent_requests: "Recent requests",
+    session_cache: "Prefix & session cache", engine_logs: "Engine logs", only_err: "Errors and panel messages only",
+    cache_foot: "Multi-turn conversations reuse cached KV state without re-reading the prompt; least recently used states are evicted when full.",
+    st_waiting: "Waiting for requests", st_unloaded: "Engine is not loaded. Click Load in the top right, or tune options in Settings.",
+    st_starting: "Starting engine...", st_generating: "Generating response",
+    c_model: "Model", c_speed: "Speed", c_gpu: "GPU util", c_mem: "Engine RAM", c_hit: "Expert hit rate",
+    c_thermal: "Thermal", c_pressure: "Memory pressure", c_ssd: "System SSD read", c_eread: "Expert SSD read", c_cpu: "CPU",
+    decode_avg: "Decode avg", prefill_avg: "Prefill avg", per_req: "Avg / req", prompt_reuse: "Prefix reuse", started_at: "Started",
+    decode_sub: "Decode · session avg", prefill_sub: "Prefill · ≥1K prompt", min: "min", max: "max",
+    resident_experts: "experts resident in RAM", ram_budget: "Engine RAM / budget",
+    hit_sub: "Decode experts served from RAM (no SSD read)",
+    thermal_sub: "Fanless Macs may throttle prefill when warm",
+    sys_write: "System · write", exp_read_sub: "Sparrow streamed experts from SSD",
+    ctx_cached: "Cached (reusable)", ctx_reading: "Reading", ctx_answer: "Generating", ctx_free: "Free",
+    bar_experts: "Resident MoE experts", bar_sysmem: "System memory used", bar_reclaim: "Reclaimable RAM (red line: macOS reserve)",
+    req_cols: ["Time", "Status", "Input", "Reused", "Output", "Prefill t/s", "Decode t/s", "Expert hit", "Duration"],
+    no_reqs: "No requests yet",
+    st_done: "Done", st_cancelled: "Cancelled", st_length: "Max len",
+    cache_bar1: "Cached session states", cache_bar2: "State storage (RAM + SSD)",
+    cache_k1: "Last request", cache_k2: "Session prefix reuse", cache_k3: "Cache hits / evictions", cache_k4: "Draft acceptance",
+    model_engine: "Model & engine", this_mac: "This Mac", connect_tools: "Connect your tools",
+    connect_lead: "Any OpenAI- or Anthropic-compatible client works out of the box.",
+    effort_api_title: "Per-request reasoning effort",
+    effort_api_desc: "Per-request settings take precedence over the default effort below. Qwen4 distinguishes four tiers.",
+    eff_cols: ["Tier", "OpenAI reasoning_effort", "Anthropic"],
+    eff_rows: [
+      ["Off (direct answer)", "<code>none</code> (or <code>off</code>)", "Omit <code>thinking</code> or <code>{\"type\":\"disabled\"}</code>"],
+      ["Low", "<code>low</code>, <code>minimal</code>", "<code>thinking</code> enabled + <code>output_config.effort: \"low\"</code>"],
+      ["High (model default)", "<code>high</code>, <code>medium</code>, or omitted", "<code>thinking</code> enabled + <code>medium</code> / <code>high</code>"],
+      ["Max", "<code>xhigh</code>, <code>max</code>", "<code>thinking</code> enabled + <code>xhigh</code> / <code>max</code>"],
+    ],
+    appearance: "Preferences", theme_label: "Theme", theme_sub: "Follow system light / dark mode by default",
+    theme_auto: "System", theme_light: "Light", theme_dark: "Dark",
+    lang_label: "Language", lang_sub: "Default English; switches immediately",
+    apikey_label: "API key", apikey_sub: "No key is required locally; clients may pass any non-empty string", not_required: "Not required",
+    load_settings: "Engine launch settings", load_settings_sub: "Saved locally and applied on the next Load. Leave optional fields blank for defaults.",
+    cfg_model: "Model ID (Hugging Face repo:variant or display name)",
+    cfg_model_dir: "Local GGUF file or model directory (optional)",
+    cfg_draft: "Local DFlash2 draft model (optional)",
+    cfg_delta: "Cache-aware routing bias δ: prefers resident experts during decode (0 = exact, 0.3 recommended)",
+    delta_more: "How δ works",
+    delta_p1: "Each token routes 8 of 256 experts per layer. On a 16GB Mac, ~25.8% of experts stay resident in unified memory and the rest stream from SSD.",
+    delta_p2: "δ adds a small logit bonus only during top-8 selection for resident experts; selected weights remain unbiased. At δ=0.3 on 16GB M3, decode hits ~90% cache and ~27.5 tok/s while preserving quality.",
+    cfg_swap: "Prefill↔Decode memory swap (Stage B3): loans idle prefill scratch to decode expert cache with zero extra peak RAM",
+    opt_on_rec: "On (recommended)", opt_off: "Off",
+    cfg_mem: "Memory budget: Auto sizes to macOS reclaimable headroom and steps down by 256 MiB if refused",
+    mem_auto: "Auto", mem_manual: "Manual",
+    cfg_ctx: "Context length (96K fits comfortably in 7.4G budget with ~5.8–6.0 GB peak RAM)",
+    cfg_vision: "Vision input (Off saves ~860 MiB for more resident experts)",
+    vis_off: "Off (text-only, recommended)", vis_on: "On (enable vision)",
+    cfg_mmproj: "Local mmproj GGUF path (optional when Vision is on)",
+    cfg_port: "API server port", cfg_effort: "Default reasoning effort",
+    cfg_budget: "Max reasoning tokens per request (blank = unlimited)",
+    cfg_idle: "Idle memory release (e.g. 10m, 1h, off; blank = 600s default)",
+    load_attempts: "Startup budget attempts",
+    att_cols: ["Time", "Budget", "Pre-load reclaimable MiB", "Refusals", "At-refusal MiB", "Result"],
+    no_att: "No load attempts yet in this session",
+    att_res: {ready: "Ready", refused: "Refused (low RAM)", exited: "Exited", starting: "Starting"},
+    thermal_map: {nominal: "Nominal", fair: "Fair", serious: "Serious", critical: "Critical"},
+    pressure_map: {normal: "Normal", warning: "Warning", critical: "Critical"},
+    m_model: "Model", m_engine: "Engine", m_routing: "Routing", m_ctx: "Context", m_budget: "Memory budget",
+    m_experts: "Resident experts", m_draft: "Speculative decoding", m_proc: "Process",
+    m_chip: "Chip", m_ram: "Memory", m_reclaim: "Reclaimable now", m_swap: "Swap",
+    c_oai: "OpenAI base URL", c_ant: "Anthropic base URL", c_mname: "Model name", c_builtin: "Engine built-in page", c_local: "Localhost only",
+    c_local_val: "Bound to 127.0.0.1 only (not exposed on LAN)",
+    copied: "Copied", copy_fail: "Copy failed", copy_lbl: "Copy",
+    credits: 'Sparrow · Built for 16GB Apple Silicon Macs · Engine based on <a href="https://github.com/incoai/splash" target="_blank">Splash</a> (Apache-2.0) · UI inspired by Strata',
+    panel_offline: "Panel unreachable",
+  },
+  zh: {
+    nav_chat: "对话", nav_monitor: "监控", nav_about: "设置与关于",
+    load: "加载", unload: "卸载", save: "保存", save_load: "保存并加载", save_reload: "保存并重新加载",
+    chat_placeholder: "有问题，尽管问……", chat_settings: "对话设置", shift_enter: "Shift+Enter 换行",
+    new_chat: "新对话", save_chat: "导出对话（Markdown）", send: "发送", stop: "停止", close: "关闭",
+    reasoning: "思考强度", reasoning_sub: "思考越多回答越慢；关掉时直接回答。",
+    eff_none: "关", eff_low: "低", eff_high: "高", eff_xhigh: "极高", eff_default: "模型默认",
+    temperature: "温度", temp_sub: "0 = 确定性贪心解码（结果可复现）",
+    max_tokens: "最大 token 数", blank_unlimited: "留空 = 直到结束", seed: "随机种子", blank_random: "留空 = 随机",
+    show_think: "显示思考过程", show_think_sub: "生成时展开，结束后折叠",
+    reset_defaults: "恢复默认",
+    hero_title: "有问题，尽管问", hero_sub: "Sparrow 在你的 Mac 上本地低内存运行 Qwen4-35B-A3B，数据不出本机。",
+    hero_loading: "模型正在加载……", hero_unloaded: "模型还没加载，点击右上角「加载」。",
+    thinking_live: "正在思考……", thinking_done: "思考过程", sec: "秒",
+    err_not_loaded: "模型还没加载", no_chat_save: "没有可导出的对话",
+    stopped: "已停止", hit_limit: "达到最大 token 数", ttft: "首字",
+    ph_idle: "空闲", ph_idle_ext: "空闲（外部启动）", ph_unloaded: "未加载", ph_loading: "加载中",
+    ph_unloading: "卸载中", ph_reading: "读取中", ph_generating: "生成中", ph_queued: "排队", ph_error: "出错",
+    engine_status: "引擎状态", context_usage: "上下文与内存", recent_requests: "最近请求",
+    session_cache: "前缀与会话缓存", engine_logs: "引擎日志", only_err: "只看错误和面板消息",
+    cache_foot: "继续多轮对话时直接复用已缓存的 KV 状态，无需重复读取；缓存满时按 LRU 淘汰最久未用项。",
+    st_waiting: "等待请求", st_unloaded: "模型未加载。点击右上角「加载」，或在「设置与关于」页配置参数。",
+    st_starting: "正在启动引擎……", st_generating: "正在生成回答",
+    c_model: "模型", c_speed: "速度", c_gpu: "GPU 占用", c_mem: "引擎内存", c_hit: "专家命中率",
+    c_thermal: "温度状态", c_pressure: "内存压力", c_ssd: "整机 SSD 读取", c_eread: "专家读取速率", c_cpu: "CPU",
+    decode_avg: "Decode 平均", prefill_avg: "Prefill 平均", per_req: "单次平均", prompt_reuse: "前缀复用", started_at: "启动于",
+    decode_sub: "Decode · 本次平均", prefill_sub: "Prefill · 长输入平均", min: "最低", max: "最高",
+    resident_experts: "个专家常驻内存", ram_budget: "引擎占用 / 预算",
+    hit_sub: "Decode 时命中内存（免读 SSD）的比例",
+    thermal_sub: "无风扇机身过热时 Prefill 会降速",
+    sys_write: "整机 · 写入", exp_read_sub: "Sparrow 从 SSD 流式读取专家",
+    ctx_cached: "已缓存（可复用）", ctx_reading: "读取中", ctx_answer: "生成中", ctx_free: "空闲",
+    bar_experts: "常驻内存的 MoE 专家", bar_sysmem: "系统内存占用", bar_reclaim: "可腾出内存（红线：macOS 保护线）",
+    req_cols: ["时间", "状态", "输入", "复用", "输出", "Prefill t/s", "Decode t/s", "专家命中率", "耗时"],
+    no_reqs: "还没有请求",
+    st_done: "完成", st_cancelled: "中断", st_length: "达上限",
+    cache_bar1: "缓存的会话状态", cache_bar2: "状态占用（内存 + SSD）",
+    cache_k1: "上一个请求", cache_k2: "本次累计前缀复用", cache_k3: "缓存命中 / 淘汰", cache_k4: "草稿接受率",
+    model_engine: "模型与引擎", this_mac: "这台 Mac", connect_tools: "连接你的工具",
+    connect_lead: "任何兼容 OpenAI 或 Anthropic 接口的客户端都可以直接连接。",
+    effort_api_title: "按请求设置思考强度",
+    effort_api_desc: "请求里指定的强度优先于下方默认设置；Qwen4 模板区分 4 个档位。",
+    eff_cols: ["档位", "OpenAI reasoning_effort", "Anthropic"],
+    eff_rows: [
+      ["关（直接回答）", "<code>none</code>（或 <code>off</code>）", "不传 <code>thinking</code> 或 <code>{\"type\":\"disabled\"}</code>"],
+      ["低", "<code>low</code>、<code>minimal</code>", "开启 <code>thinking</code> + <code>output_config.effort: \"low\"</code>"],
+      ["高（模型默认）", "<code>high</code>、<code>medium</code> 或不传", "开启 <code>thinking</code> + <code>medium</code> / <code>high</code>"],
+      ["极高", "<code>xhigh</code>、<code>max</code>", "开启 <code>thinking</code> + <code>xhigh</code> / <code>max</code>"],
+    ],
+    appearance: "界面偏好", theme_label: "主题", theme_sub: "默认跟随系统浅色 / 深色",
+    theme_auto: "跟随系统", theme_light: "浅色", theme_dark: "深色",
+    lang_label: "界面语言", lang_sub: "默认英文，支持随时一键切换中文",
+    apikey_label: "API Key", apikey_sub: "本地运行无需鉴权，客户端填任意非空字符串即可", not_required: "不需要",
+    load_settings: "引擎加载设置", load_settings_sub: "保存在本地 panel/settings.json，下次加载生效；可选项留空即用默认值。",
+    cfg_model: "模型名（Hugging Face repo:variant 或展示名）",
+    cfg_model_dir: "本地 GGUF 文件或模型目录（可选）",
+    cfg_draft: "本地 DFlash2 草稿模型（可选）",
+    cfg_delta: "缓存优先路由偏置 δ：decode 时偏向已在内存中的专家（0 = 原版精确，推荐 0.3）",
+    delta_more: "δ 原理说明",
+    delta_p1: "每生成一个 token，每层要从 256 个专家中挑 8 个。16GB Mac 上约 25.8% 的专家常驻内存，其余从 SSD 流式读取。",
+    delta_p2: "δ 仅在选 Top-8 时给常驻专家加小幅 logit 偏置，选中后权重仍按原分数计算。16GB M3 上 δ=0.3 时命中率约 90%、速度达 ~27.5 tok/s 且质量保持良好。",
+    cfg_swap: "Prefill↔Decode 内存复用（阶段 B3）：decode 时将闲置 prefill 暂存区 1:1 借给专家缓存，零额外峰值内存",
+    opt_on_rec: "开启（推荐）", opt_off: "关闭",
+    cfg_mem: "内存预算：自动模式按 macOS 当前可腾出内存计算，若被拒则按 256 MiB 阶梯下调",
+    mem_auto: "自动", mem_manual: "手动",
+    cfg_ctx: "上下文长度（7.4G 预算即可稳跑 96K，实际峰值占用仅 ~5.8–6.0 GB）",
+    cfg_vision: "视觉输入（日常纯文本建议关闭，可省约 860 MiB 给专家缓存）",
+    vis_off: "关（纯文本，推荐）", vis_on: "开（支持看图）",
+    cfg_mmproj: "本地 mmproj 路径（开启视觉时可选填写）",
+    cfg_port: "API 服务端口", cfg_effort: "默认思考强度",
+    cfg_budget: "单次请求最大思考 token 数（留空 = 不限）",
+    cfg_idle: "空闲释放内存时间（如 10m、1h、off；留空 = 默认 600 秒）",
+    load_attempts: "本次启动预算尝试记录",
+    att_cols: ["时间", "预算", "启动前可腾出 MiB", "被拒次数", "拒绝时 MiB", "结果"],
+    no_att: "本次打开面板后还没有加载记录",
+    att_res: {ready: "成功", refused: "内存不足被拒", exited: "进程退出", starting: "启动中"},
+    thermal_map: {nominal: "正常", fair: "偏热", serious: "过热", critical: "严重过热"},
+    pressure_map: {normal: "正常", warning: "警告", critical: "严重"},
+    m_model: "模型", m_engine: "引擎", m_routing: "路由模式", m_ctx: "上下文", m_budget: "内存预算",
+    m_experts: "常驻专家槽位", m_draft: "推测解码", m_proc: "进程",
+    m_chip: "芯片", m_ram: "统一内存", m_reclaim: "当前可腾出", m_swap: "Swap 占用",
+    c_oai: "OpenAI 地址", c_ant: "Anthropic 地址", c_mname: "模型名", c_builtin: "引擎自带页面", c_local: "访问范围",
+    c_local_val: "仅监听 127.0.0.1 本机，不暴露到局域网",
+    copied: "已复制", copy_fail: "复制失败", copy_lbl: "复制",
+    credits: 'Sparrow · 专为 16GB Apple Silicon Mac 优化 · 底层引擎基于 <a href="https://github.com/incoai/splash" target="_blank">Splash</a> (Apache-2.0) · 前端 UI 参考 Strata',
+    panel_offline: "面板未响应",
+  }
+};
+
+let lang = localStorage.getItem("lang") || "en";
+if (!I18N[lang]) lang = "en";
+const T = k => I18N[lang][k] ?? I18N.en[k] ?? k;
+let S = null;
+
+function applyLang() {
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  $("langBtn").textContent = lang === "en" ? "中文" : "EN";
+  $("langSel").value = lang;
+  document.querySelectorAll("[data-t]").forEach(el => {
+    const val = T(el.dataset.t);
+    if (typeof val === "string") el.textContent = val;
+  });
+  $("input").placeholder = T("chat_placeholder");
+  $("newChat").title = T("new_chat");
+  $("saveChat").title = T("save_chat");
+  $("closeDrawer").title = T("close");
+  $("reqHead").innerHTML = T("req_cols").map(c => `<th>${esc(c)}</th>`).join("");
+  $("effHead").innerHTML = T("eff_cols").map(c => `<th style="text-align:left">${esc(c)}</th>`).join("");
+  $("effBody").innerHTML = T("eff_rows").map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("");
+  $("attHead").innerHTML = T("att_cols").map(c => `<th>${esc(c)}</th>`).join("");
+  $("credits").innerHTML = T("credits");
+  syncDrawer();
+  setSending(!!ctrl);
+  render();
+  renderThread();
+}
+$("langBtn").onclick = () => { lang = lang === "en" ? "zh" : "en"; localStorage.setItem("lang", lang); applyLang(); };
+$("langSel").onchange = e => { lang = e.target.value; localStorage.setItem("lang", lang); applyLang(); };
+
+/* ---------- theme ---------- */
+const sysDark = matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  const v = localStorage.getItem("theme") || "auto";
+  const dark = v === "auto" ? sysDark.matches : v === "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $("themeBtn").innerHTML = `<svg class="i"><use href="#i-${dark ? "sun" : "moon"}"/></svg>`;
+  $("themeSel").value = v;
+  render();
+}
+sysDark.addEventListener("change", applyTheme);
+$("themeBtn").onclick = () => { localStorage.setItem("theme", document.documentElement.dataset.theme === "dark" ? "light" : "dark"); applyTheme(); };
+$("themeSel").onchange = e => { localStorage.setItem("theme", e.target.value); applyTheme(); };
+
+/* ---------- views ---------- */
+function show(v) {
+  document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
+  document.querySelectorAll(".view").forEach(s => s.classList.toggle("on", s.id === v));
+  history.replaceState(null, "", "#" + v);
+  render();
+  if (v === "chat") renderThread();
+}
+$("nav").onclick = e => { const b = e.target.closest("button"); if (b) show(b.dataset.v); };
+window.addEventListener("hashchange", () => { const v = location.hash.slice(1); if (["chat", "monitor", "about"].includes(v)) show(v); });
+
+/* ---------- engine state ---------- */
+function phase() {
+  if (!S) return ["unloaded", "…"];
+  const e = S.engine, st = S.status;
+  if (e.state === "loading") return ["loading", T("ph_loading")];
+  if (e.state === "unloading") return ["unloading", T("ph_unloading")];
+  if (e.state === "error") return ["error", T("ph_error")];
+  if (e.state === "unloaded" && !S.external) return ["unloaded", T("ph_unloaded")];
+  if (st && st.queued > 0) return ["queued", T("ph_queued")];
+  if (e.active) return e.active.phase === "generating" ? ["generating", T("ph_generating")] : ["reading", T("ph_reading")];
+  if (S.external && st && st.active > 0) return ["generating", T("ph_generating")];
+  return ["idle", S.external ? T("ph_idle_ext") : T("ph_idle")];
+}
+const loaded = () => !!S && ["ready", "loading"].includes(S.engine.state);
+const usable = () => !!S && (S.engine.state === "ready" || S.external);
+async function post(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+  try { return await r.json(); } catch { return {ok: false, message: "HTTP " + r.status}; }
+}
+$("mainBtn").onclick = async () => {
+  $("mainBtn").disabled = true;
+  const r = loaded() || S.engine.state === "error" ? await post("/api/unload") : await post("/api/load", {});
+  toast(r.message); await tick();
+};
+
+/* ---------- chat ---------- */
+const CHAT_DEFAULTS = {effort: "none", temperature: 0.7, top_p: 0.95, top_k: 20, max_tokens: "", seed: "", show_think: true};
+let chatCfg = {...CHAT_DEFAULTS, ...JSON.parse(localStorage.getItem("chatCfg") || "{}")};
+if (chatCfg.effort === "medium") chatCfg.effort = "high";
+let msgs = JSON.parse(localStorage.getItem("chatMsgs") || "[]");
+let ctrl = null;
+const saveChat = () => localStorage.setItem("chatMsgs", JSON.stringify(msgs));
+
+function syncDrawer() {
+  document.querySelectorAll("#effortSeg button").forEach(b => b.classList.toggle("on", b.dataset.v === chatCfg.effort));
+  $("effortNote").textContent = {none: T("eff_none"), low: T("eff_low"), high: T("eff_high"), xhigh: T("eff_xhigh")}[chatCfg.effort];
+  $("temp").value = chatCfg.temperature; $("tempV").textContent = Number(chatCfg.temperature).toFixed(2);
+  $("topp").value = chatCfg.top_p; $("toppV").textContent = Number(chatCfg.top_p).toFixed(2);
+  $("topk").value = chatCfg.top_k; $("topkV").textContent = chatCfg.top_k;
+  $("maxTok").value = chatCfg.max_tokens; $("seed").value = chatCfg.seed; $("showThink").checked = chatCfg.show_think;
+}
+function setCfg(k, v) { chatCfg[k] = v; localStorage.setItem("chatCfg", JSON.stringify(chatCfg)); syncDrawer(); }
+$("effortSeg").onclick = e => { const b = e.target.closest("button"); if (b) setCfg("effort", b.dataset.v); };
+$("temp").oninput = e => setCfg("temperature", Number(e.target.value));
+$("topp").oninput = e => setCfg("top_p", Number(e.target.value));
+$("topk").oninput = e => setCfg("top_k", Number(e.target.value));
+$("maxTok").onchange = e => setCfg("max_tokens", e.target.value.replace(/\D/g, ""));
+$("seed").onchange = e => setCfg("seed", e.target.value.replace(/\D/g, ""));
+$("showThink").onchange = e => setCfg("show_think", e.target.checked);
+$("resetChatSettings").onclick = () => { chatCfg = {...CHAT_DEFAULTS}; setCfg("effort", chatCfg.effort); };
+const drawer = open => { $("drawer").classList.toggle("open", open); $("scrim").classList.toggle("on", open); };
+$("openSettings").onclick = () => drawer(true); $("closeDrawer").onclick = () => drawer(false); $("scrim").onclick = () => drawer(false);
+document.addEventListener("keydown", e => { if (e.key === "Escape") drawer(false); });
+
+function md(src) {
+  const out = [], parts = String(src).split(/```/);
+  parts.forEach((p, i) => {
+    if (i % 2) { const nl = p.indexOf("\n"); out.push(`<pre><code>${esc(nl >= 0 ? p.slice(nl + 1) : p)}</code></pre>`); return; }
+    const inline = t => esc(t).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>");
+    let list = null;
+    for (const line of p.split("\n")) {
+      const h = line.match(/^(#{1,6})\s+(.*)/), ul = line.match(/^\s*[-*]\s+(.*)/), ol = line.match(/^\s*\d+[.)]\s+(.*)/);
+      if ((ul || ol) && list !== (ul ? "ul" : "ol")) { if (list) out.push(`</${list}>`); list = ul ? "ul" : "ol"; out.push(`<${list}>`); }
+      if (!(ul || ol) && list) { out.push(`</${list}>`); list = null; }
+      if (h) out.push(`<h3>${inline(h[2])}</h3>`);
+      else if (ul || ol) out.push(`<li>${inline((ul || ol)[1])}</li>`);
+      else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+    }
+    if (list) out.push(`</${list}>`);
+  });
+  return out.join("");
+}
+function renderThread() {
+  const t = $("thread");
+  if (!msgs.length) {
+    const warn = S && !usable() ? `<p class="warn">${S.engine.state === "loading" ? T("hero_loading") : T("hero_unloaded")}</p>` : "";
+    t.innerHTML = `<div class="hero"><h1>${esc(T("hero_title"))}</h1><p>${esc(T("hero_sub"))}</p>${warn}</div>`;
+    return;
+  }
+  t.innerHTML = msgs.map((m, i) => {
+    if (m.role === "user") return `<div class="msg user"><div class="bubble">${esc(m.content)}</div></div>`;
+    const live = ctrl && i === msgs.length - 1;
+    const label = live && !m.content ? T("thinking_live") : `${T("thinking_done")}${m.reasoning_s ? ` (${m.reasoning_s.toFixed(1)} ${T("sec")})` : ""}`;
+    const think = m.reasoning && (chatCfg.show_think || !live) ? `<details class="think" ${live && chatCfg.show_think && !m.content ? "open" : ""}><summary>${esc(label)}</summary><div class="tbody">${esc(m.reasoning)}</div></details>` : "";
+    const meta = m.error ? `<div class="meta err">${esc(m.error)}</div>` : m.meta ? `<div class="meta">${esc(m.meta)}</div>` : "";
+    return `<div class="msg assistant">${think}<div class="body ${live ? "cursor" : ""}">${md(m.content || "")}</div>${meta}</div>`;
+  }).join("");
+}
+function scrollDown(force) { const b = $("msgs"); if (force || b.scrollHeight - b.scrollTop - b.clientHeight < 160) b.scrollTop = b.scrollHeight; }
+function setSending(on) { const b = $("sendBtn"); b.classList.toggle("stop", on); b.title = on ? T("stop") : T("send"); b.setAttribute("aria-label", b.title); b.innerHTML = `<svg class="i"><use href="#i-${on ? "stop" : "send"}"/></svg>`; }
+
+async function send() {
+  if (ctrl) { ctrl.abort(); return; }
+  const text = $("input").value.trim(); if (!text) return;
+  if (!usable()) { toast(T("err_not_loaded")); return; }
+  $("input").value = ""; autosize();
+  msgs.push({role: "user", content: text});
+  const a = {role: "assistant", content: "", reasoning: ""}; msgs.push(a); saveChat();
+  ctrl = new AbortController(); setSending(true); renderThread(); scrollDown(true);
+  const body = {messages: msgs.slice(0, -1).filter(m => !m.error).map(m => ({role: m.role, content: m.content})), reasoning_effort: chatCfg.effort,
+                temperature: chatCfg.temperature, top_p: chatCfg.top_p, top_k: chatCfg.top_k};
+  if (chatCfg.max_tokens) body.max_tokens = Number(chatCfg.max_tokens);
+  if (chatCfg.seed !== "") body.seed = Number(chatCfg.seed);
+  const t0 = performance.now(); let tFirst = null, tThinkEnd = null, usage = null, finish = null, pending = false;
+  const paint = () => { if (pending) return; pending = true; requestAnimationFrame(() => { pending = false; renderThread(); scrollDown(); }); };
+  try {
+    const r = await fetch("/api/chat", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body), signal: ctrl.signal});
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.message || "HTTP " + r.status); }
+    const reader = r.body.getReader(), dec = new TextDecoder(); let buf = "";
+    for (;;) {
+      const {value, done} = await reader.read(); if (done) break;
+      buf += dec.decode(value, {stream: true});
+      let k;
+      while ((k = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, k).trim(); buf = buf.slice(k + 1);
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim(); if (data === "[DONE]") continue;
+        let j; try { j = JSON.parse(data); } catch { continue; }
+        if (j.usage) usage = j.usage;
+        for (const ch of j.choices || []) {
+          const d = ch.delta || {};
+          if (d.reasoning_content) { if (tFirst == null) tFirst = performance.now(); a.reasoning += d.reasoning_content; }
+          if (d.content) { if (tFirst == null) tFirst = performance.now(); if (a.reasoning && tThinkEnd == null) tThinkEnd = performance.now(); a.content += d.content; }
+          if (ch.finish_reason) finish = ch.finish_reason;
+        }
+        paint();
+      }
+    }
+  } catch (err) {
+    if (err.name === "AbortError") a.stopped = true; else a.error = err.message;
+  }
+  const t1 = performance.now();
+  if (tThinkEnd && tFirst) a.reasoning_s = (tThinkEnd - tFirst) / 1000;
+  if (!a.error) {
+    const n = usage ? usage.completion_tokens : null, ttft = tFirst ? (tFirst - t0) / 1000 : null;
+    const tps = n && tFirst && t1 > tFirst ? n / ((t1 - tFirst) / 1000) : null;
+    a.meta = [n != null ? `${n} tok` : null, ttft != null ? `${T("ttft")} ${ttft.toFixed(1)}${T("sec")}` : null, tps ? `${tps.toFixed(1)} tok/s` : null,
+              a.stopped ? T("stopped") : finish === "length" ? T("hit_limit") : null].filter(Boolean).join(" · ");
+  }
+  ctrl = null; setSending(false); saveChat(); renderThread(); scrollDown(); tick();
+}
+$("composer").addEventListener("submit", e => { e.preventDefault(); send(); });
+function autosize() { const t = $("input"); t.style.height = "auto"; t.style.height = Math.min(240, t.scrollHeight) + "px"; }
+$("input").addEventListener("input", autosize);
+$("input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+$("newChat").onclick = () => { if (ctrl) ctrl.abort(); msgs = []; saveChat(); renderThread(); $("input").focus(); };
+$("saveChat").onclick = () => {
+  if (!msgs.length) { toast(T("no_chat_save")); return; }
+  const text = msgs.map(m => m.role === "user" ? `## User\n\n${m.content}` : `## Sparrow\n\n${m.content}${m.meta ? `\n\n_${m.meta}_` : ""}`).join("\n\n");
+  const link = document.createElement("a"); link.href = URL.createObjectURL(new Blob([text], {type: "text/markdown"}));
+  link.download = `sparrow-chat-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.md`; link.click();
+};
+
+/* ---------- monitor ---------- */
+function spark(data, color, opts = {}) {
+  const vals = data.map(v => v == null ? null : Number(v)), ok = vals.filter(v => v != null);
+  if (ok.length < 2) return `<svg class="spark"></svg>`;
+  const w = 300, h = 44, lo = opts.min ?? Math.min(...ok), hi = Math.max(opts.max ?? -Infinity, ...ok, lo + 1e-9);
+  const X = i => i / (vals.length - 1) * w, Y = v => h - 3 - (v - lo) / (hi - lo || 1) * (h - 6);
+  let d = "", pen = false;
+  vals.forEach((v, i) => { if (v == null) { pen = false; return; } d += (pen ? "L" : "M") + X(i).toFixed(1) + " " + Y(v).toFixed(1); pen = true; });
+  const first = vals.findIndex(v => v != null), lastI = vals.length - 1 - [...vals].reverse().findIndex(v => v != null);
+  const area = opts.fill ? `<path d="${d} L${X(lastI).toFixed(1)} ${h} L${X(first).toFixed(1)} ${h} Z" fill="${color}" opacity=".12"/>` : "";
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${area}<path d="${d}" fill="none" stroke="${color}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`;
+}
+const card = (icon, title, inner) => `<div class="card m"><div class="k"><svg class="i"><use href="#i-${icon}"/></svg>${esc(title)}</div>${inner}</div>`;
+
+function runStats() {
+  const reqs = S.requests || [], done = reqs.filter(r => r.decode_tps);
+  if (!done.length) return null;
+  const dTok = done.reduce((s, r) => s + r.output, 0), dSec = done.reduce((s, r) => s + r.output / r.decode_tps, 0);
+  const long = done.filter(r => r.input - r.cached >= 1000);
+  const pTok = long.reduce((s, r) => s + r.input - r.cached, 0), pSec = long.reduce((s, r) => s + r.ttft_s, 0);
+  const dl = done.map(r => r.decode_tps), pl = long.filter(r => r.prefill_tps).map(r => r.prefill_tps);
+  const allIn = reqs.reduce((s, r) => s + r.input, 0), allCached = reqs.reduce((s, r) => s + r.cached, 0);
+  return {decode: dSec ? dTok / dSec : null, prefill: pSec ? pTok / pSec : null, dmin: Math.min(...dl), dmax: Math.max(...dl),
+          pmin: pl.length ? Math.min(...pl) : null, pmax: pl.length ? Math.max(...pl) : null, n: reqs.length,
+          avgIn: allIn / reqs.length, avgOut: dTok / done.length, reused: allIn ? allCached / allIn : 0, dTok, pTok, allCached};
+}
+
+function renderMonitor() {
+  const e = S.engine, st = S.status, h = S.host, hist = S.history, sys = S.sys, cfg = e.config || S.settings;
+  const [ph] = phase();
+  const CHIPS = [["idle", T("ph_idle")], ["unloaded", T("ph_unloaded")], ["loading", T("ph_loading")], ["reading", T("ph_reading")], ["generating", T("ph_generating")], ["queued", T("ph_queued")], ["error", T("ph_error")]];
+  $("chips").innerHTML = CHIPS.map(([k, t]) => `<span class="pill ${k} ${k === ph ? "cur" : ""}">${esc(t)}</span>`).join("");
+  const last = S.requests[0], rs = runStats();
+  let text = T("st_waiting"), pct = 0;
+  if (ph === "unloaded") text = T("st_unloaded");
+  else if (ph === "loading") {
+    const a = e.attempts.at(-1);
+    text = a ? (lang === "zh" ? `正在启动：第 ${e.attempts.length} 次尝试，预算 ${a.budget}，启动前可腾出 ${fmt(a.reclaimable_before)} MiB`
+      : `Starting: attempt ${e.attempts.length}, budget ${a.budget}, reclaimable ${fmt(a.reclaimable_before)} MiB`) : T("st_starting");
+    pct = Math.min(95, (Date.now() / 1000 - e.started_at) / 25 * 100);
+  }
+  else if (ph === "error") text = e.error || T("ph_error");
+  else if (ph === "reading") {
+    const a = e.active, sec = Date.now() / 1000 - a.since, est = rs && rs.prefill ? (a.input - a.cached) / rs.prefill : null;
+    text = lang === "zh"
+      ? `正在读取 ${fmt(a.input)} token${a.cached ? `（复用 ${fmt(a.cached)}）` : ""}，已 ${sec.toFixed(0)} 秒${est && est > 3 ? `，预计 ${est.toFixed(0)} 秒` : ""}`
+      : `Prefilling ${fmt(a.input)} tokens${a.cached ? ` (${fmt(a.cached)} cached)` : ""} · ${sec.toFixed(0)}s elapsed${est && est > 3 ? ` / ~${est.toFixed(0)}s` : ""}`;
+    pct = est ? Math.min(99, sec / est * 100) : 0;
+  }
+  else if (ph === "generating") text = e.active ? `${T("st_generating")} (${fmt(e.active.input)} tok)` : T("st_generating");
+  else if (ph === "queued") text = `${st.queued} queued`;
+  $("stateText").textContent = text;
+  $("lastText").textContent = last && last.decode_tps ? `${lang === "zh" ? "上次：" : "Last: "}${last.output} tok · ${fmt(last.decode_tps, 1)} tok/s` : "";
+  $("stateBar").style.width = pct + "%";
+  $("stateBar").style.background = ph === "loading" ? css("--accent") : css("--blue");
+
+  const H = k => hist.map(p => p[k]);
+  const ctxK = st ? kfmt(st.context_tokens) : cfg.context;
+  const hitHist = hist.map(p => p.decode_hit == null ? null : p.decode_hit * 100);
+  const readRate = hist.map((p, i) => { const q = hist[i - 1]; return !q || p.read_bytes == null || q.read_bytes == null || p.read_bytes < q.read_bytes ? null : (p.read_bytes - q.read_bytes) / 1e6 / (p.t - q.t); });
+  const usedMib = h.total_mib - h.reclaimable_mib;
+  const shortModel = (S.model || "Qwen4-35B-A3B").split("/").pop();
+  const thermalMap = T("thermal_map"), pressureMap = T("pressure_map");
+
+  $("cards").innerHTML = [
+    card("info", T("c_model"), `<div class="name">${esc(shortModel)}</div><div class="s">${ctxK} ctx · Sparrow ${esc(S.version || "")}${e.budget ? " · " + e.budget : ""}</div>
+      <div class="kv"><span>${T("decode_avg")}</span><span>${rs ? fmt(rs.decode, 1) + " t/s" : "—"}</span><span>${T("prefill_avg")}</span><span>${rs ? fmt(rs.prefill, 0) + " t/s" : "—"}</span>
+      <span>${T("per_req")}</span><span>${rs ? `${fmt(rs.avgIn)} in · ${fmt(rs.avgOut, 1)} out` : "—"}</span><span>${T("prompt_reuse")}</span><span>${rs ? fmt(rs.reused * 100, 0) + "%" : "—"}</span>
+      <span>${T("started_at")}</span><span>${e.ready_at ? new Date(e.ready_at * 1000).toTimeString().slice(0, 5) + ` · ${S.requests.length} req` : "—"}</span></div>`),
+    card("gauge", T("c_speed"), `<div class="two"><div><div class="big">${rs ? fmt(rs.decode, 1) : "—"}<small>t/s</small></div><div class="s">${T("decode_sub")}</div><div class="s">${rs ? `${T("min")} ${fmt(rs.dmin, 1)} · ${T("max")} ${fmt(rs.dmax, 1)}` : ""}</div></div>
+      <div><div class="big">${rs ? fmt(rs.prefill, 0) : "—"}<small>t/s</small></div><div class="s">${T("prefill_sub")}</div><div class="s">${rs && rs.pmin ? `${T("min")} ${fmt(rs.pmin)} · ${T("max")} ${fmt(rs.pmax)}` : ""}</div></div></div>
+      ${spark(S.requests.slice().reverse().map(r => r.decode_tps), css("--accent"), {min: 0})}`),
+    card("cpu", T("c_gpu"), `<div class="big">${fmt(sys.gpu_util)}<small>%</small></div><div class="s">${esc(sys.chip || "Apple Silicon")} · ${sys.gpu_cores || "—"} GPU</div>${spark(H("gpu"), css("--accent"), {min: 0, max: 100})}`),
+    card("layers", T("c_mem"), `<div class="big">${st ? (st.current_mib / 1024).toFixed(2) : "—"}<small>/ ${st ? (st.limit_mib / 1024).toFixed(1) + " GB" : e.budget || "—"}</small></div><div class="s">${st && st.slots ? `${fmt(st.slots)} ${T("resident_experts")}` : T("ram_budget")}</div>${spark(H("current"), css("--accent"), {min: 0, fill: true})}`),
+    card("target", T("c_hit"), `<div class="big">${st && st.decode_hit != null ? fmt(st.decode_hit * 100, 1) : "—"}<small>%</small></div><div class="s">${T("hit_sub")}</div>${spark(hitHist, css("--accent"))}`),
+    card("temp", T("c_thermal"), `<div class="big">${st ? thermalMap[st.thermal] || st.thermal || "—" : "—"}</div><div class="s">${T("thermal_sub")}</div>${spark(hist.map(p => ({nominal: 0, fair: 1, serious: 2, critical: 3})[p.thermal] ?? null), css("--warn"), {min: 0, max: 3})}`),
+    card("bolt", T("c_pressure"), `<div class="big">${pressureMap[h.pressure] || h.pressure}</div><div class="s">swap ${fmt(h.swap_used_mib / 1024, 1)} / ${fmt(h.swap_total_mib / 1024, 1)} GB</div>${spark(H("swap"), css("--warn"))}`),
+    card("disk", T("c_ssd"), `<div class="big">${fmt(sys.disk_read_mbs, sys.disk_read_mbs < 10 ? 1 : 0)}<small>MB/s</small></div><div class="s">${T("sys_write")} ${fmt(sys.disk_write_mbs, 1)} MB/s</div>${spark(H("disk_read"), css("--blue"), {min: 0})}`),
+    card("disk", T("c_eread"), `<div class="big">${fmt(readRate.at(-1), 0)}<small>MB/s</small></div><div class="s">${st ? `${fmt(st.read_bytes / 1e9, 1)} GB total` : T("exp_read_sub")}</div>${spark(readRate, css("--blue"), {min: 0})}`),
+    card("cpu", T("c_cpu"), `<div class="big">${fmt(sys.cpu_util, 0)}<small>%</small></div><div class="s">${sys.cpu_cores || "—"} cores · ${esc(sys.chip || "")}</div>${spark(H("cpu"), css("--accent"), {min: 0, max: 100})}`),
+  ].join("");
+
+  const maxCtx = st ? st.context_tokens : null, bt = st ? st.kv_block_tokens : 32;
+  const active = st && st.kv_pages_active ? st.kv_pages_active * bt : 0, cached = st && st.kv_pages_cache ? st.kv_pages_cache * bt : 0;
+  const reading = e.active && e.active.phase !== "generating" ? active : 0, answer = active - reading;
+  const free = maxCtx ? Math.max(0, maxCtx - active) : null;
+  const R = 70, C = 2 * Math.PI * R;
+  let off = 0, arcs = `<circle cx="85" cy="85" r="${R}" fill="none" stroke="${css("--line2")}" stroke-width="13" stroke-dasharray="${C * .75} ${C}" transform="rotate(135 85 85)" stroke-linecap="round"/>`;
+  for (const [v, col] of [[reading, css("--accent")], [answer, css("--blue")]]) {
+    if (!maxCtx || !v) continue;
+    const len = Math.max(2, C * .75 * v / maxCtx);
+    arcs += `<circle cx="85" cy="85" r="${R}" fill="none" stroke="${col}" stroke-width="13" stroke-dasharray="${len} ${C}" stroke-dashoffset="${-off}" transform="rotate(135 85 85)" stroke-linecap="round"/>`;
+    off += len;
+  }
+  $("donut").innerHTML = arcs;
+  $("ctxPct").textContent = maxCtx ? fmt(active / maxCtx * 100, 0) + "%" : "—";
+  $("ctxSub").textContent = maxCtx ? `${kfmt(active)} / ${kfmt(maxCtx)}` : T("ph_unloaded");
+  $("ctxLegend").innerHTML = [[T("ctx_cached"), cached, css("--faint")], [T("ctx_reading"), reading, css("--accent")], [T("ctx_answer"), answer, css("--blue")], [T("ctx_free"), free, css("--line")]]
+    .map(([t, v, c]) => `<span><span class="sw" style="background:${c}"></span>${esc(t)}</span><span>${v == null ? "—" : kfmt(v)}</span>`).join("");
+  const bar = (t, right, frac, color, mark) => `<div class="barrow"><div class="t">${esc(t)}<span>${esc(right)}</span></div><div class="hbar"><div style="width:${Math.max(0, Math.min(100, frac * 100))}%;background:${color}"></div>${mark != null ? `<div class="mark" style="left:${mark * 100}%"></div>` : ""}</div></div>`;
+  $("bars").innerHTML =
+    bar(T("bar_experts"), st && st.slots ? `${fmt(st.slots)} / ${fmt(st.experts)} · ${fmt(st.slots * (st.slot_bytes || 0) / 2 ** 30, 1)} GB` : "—", st && st.slots ? st.slots / st.experts : 0, css("--accent")) +
+    bar(T("bar_sysmem"), `${fmt(usedMib / 1024, 1)} / ${fmt(h.total_mib / 1024)} GB`, usedMib / h.total_mib, css("--accent")) +
+    bar(T("bar_reclaim"), `${fmt(h.reclaimable_mib / 1024, 1)} GB`, h.reclaimable_mib / h.total_mib, h.reclaimable_mib < h.reserve_mib * 1.3 ? css("--warn") : css("--accent"), h.reserve_mib / h.total_mib);
+
+  const tag = s => {
+    const lbl = s === "done" ? T("st_done") : s === "cancelled" ? T("st_cancelled") : T("st_length");
+    const cls = s === "done" ? "" : s === "cancelled" ? " bad" : " warn";
+    return `<span class="tag${cls}">${esc(lbl)}</span>`;
+  };
+  $("reqBody").innerHTML = S.requests.slice(0, 50).map(r => `<tr><td>${r.time}</td><td>${tag(r.status || "done")}</td><td>${fmt(r.input)}</td><td>${fmt(r.cached)}</td><td>${r.output == null ? "–" : fmt(r.output)}</td>
+    <td>${r.prefill_tps == null ? "–" : fmt(r.prefill_tps)}</td><td>${r.decode_tps ? fmt(r.decode_tps, 1) : "–"}</td><td>${r.hit != null ? fmt(r.hit * 100, 1) + "%" : "–"}</td><td>${r.duration_s != null ? fmt(r.duration_s, 1) + " " + T("sec") : "–"}</td></tr>`).join("")
+    || `<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:30px">${esc(T("no_reqs"))}</td></tr>`;
+  $("reqFoot").textContent = rs && e.ready_at ? `${rs.n} req · ${fmt(rs.pTok)} in${rs.prefill ? ` (${fmt(rs.prefill, 0)} t/s)` : ""} · ${fmt(rs.dTok)} out (${fmt(rs.decode, 1)} t/s)` : "";
+
+  const reusedReqs = S.requests.filter(r => r.cached > 0).length;
+  $("cacheHint").textContent = S.requests.length ? `${reusedReqs} / ${S.requests.length} reused prefix` : "";
+  const stMB = st ? ((st.state_bytes || 0) + (st.state_disk_bytes || 0)) / 2 ** 20 : 0;
+  $("cacheBars").innerHTML = bar(T("cache_bar1"), st ? `${fmt(st.state_entries)}` : "—", st ? Math.min(1, (st.state_entries || 0) / 8) : 0, css("--accent")) +
+    bar(T("cache_bar2"), st ? `${fmt(stMB, 0)} MB` : "—", st ? Math.min(1, stMB / 1024) : 0, css("--accent"));
+  const lastReq = S.requests[0];
+  $("cacheKv").innerHTML = [
+    [T("cache_k1"), lastReq ? `${fmt(lastReq.cached)} / ${fmt(lastReq.input)} tok` : "—"],
+    [T("cache_k2"), st && st.cache_prompt_tokens ? `${fmt(st.cache_reused_tokens)} tok (${fmt(st.cache_reused_tokens / st.cache_prompt_tokens * 100, 0)}%)` : "—"],
+    [T("cache_k3"), st ? `${fmt(st.cache_hits)} / ${fmt(st.state_evictions)}` : "—"],
+    [T("cache_k4"), st && st.draft_acceptance != null && S.requests.length ? `${fmt(st.draft_acceptance * 100, 1)}%` : "—"],
+  ].map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join("");
+}
+
+async function renderLogs() {
+  if (!$("logsBox").open || !$("monitor").classList.contains("on")) return;
+  const r = await (await fetch("/api/logs")).json(); let lines = r.lines;
+  if ($("onlyErr").checked) lines = lines.filter(l => /Error|error|== panel/.test(l));
+  const box = $("logBox"), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  box.innerHTML = lines.map(l => /Error|error/.test(l) ? `<span class="e">${esc(l)}</span>` : l.startsWith("== panel") ? `<span class="p">${esc(l)}</span>` : esc(l)).join("\n");
+  if (atEnd) box.scrollTop = box.scrollHeight;
+}
+
+/* ---------- settings / about ---------- */
+let cfgDirty = false, memMode = "auto";
+$("cfgForm").addEventListener("input", () => cfgDirty = true);
+$("deltaSeg").onclick = e => { const b = e.target.closest("button"); if (!b) return; $("cDelta").value = b.dataset.v; cfgDirty = true; syncDeltaSeg(); };
+$("cDelta").addEventListener("input", () => syncDeltaSeg());
+$("memSeg").onclick = e => { const b = e.target.closest("button"); if (!b) return; memMode = b.dataset.v; cfgDirty = true; syncMemSeg(); };
+$("cVision").addEventListener("change", () => { cfgDirty = true; syncVisionRow(); });
+function syncMemSeg() { document.querySelectorAll("#memSeg button").forEach(b => b.classList.toggle("on", b.dataset.v === memMode)); $("cManual").disabled = memMode === "auto"; }
+function syncDeltaSeg() { const v = Number($("cDelta").value); document.querySelectorAll("#deltaSeg button").forEach(b => b.classList.toggle("on", Number(b.dataset.v) === v)); }
+function syncVisionRow() { $("mmprojRow").style.display = $("cVision").value === "1" ? "" : "none"; }
+function fillCfg() {
+  const s = S.settings;
+  $("ctxList").innerHTML = S.contexts.map(c => `<option value="${c}">`).join("");
+  $("cModel").value = s.model || ""; $("cModelDir").value = s.model_dir || ""; $("cDraft").value = s.draft_model || "";
+  $("cDelta").value = s.cache_delta ?? 0.3; $("cDelta").max = S.delta_max || 1;
+  $("cSwap").value = s.prefill_swap === false ? "0" : "1";
+  $("cVision").value = s.vision ? "1" : "0"; $("cMmproj").value = s.mmproj || "";
+  $("cContext").value = s.context; $("cPort").value = s.port; $("cManual").value = s.manual_memory;
+  $("cEffort").value = s.default_effort || ""; $("cBudget").value = s.thinking_budget || ""; $("cIdle").value = s.idle_release || "";
+  memMode = s.memory === "auto" ? "auto" : "manual";
+  syncMemSeg(); syncDeltaSeg(); syncVisionRow(); cfgDirty = false;
+}
+function cfgBody() {
+  return {
+    model: $("cModel").value.trim(), model_dir: $("cModelDir").value.trim(), draft_model: $("cDraft").value.trim(),
+    mmproj: $("cMmproj").value.trim(), vision: $("cVision").value === "1",
+    cache_delta: $("cDelta").value.trim() === "" ? 0 : Number($("cDelta").value),
+    prefill_swap: $("cSwap").value === "1",
+    memory: memMode, manual_memory: $("cManual").value.trim(),
+    context: $("cContext").value.trim().toUpperCase(), port: Number($("cPort").value),
+    default_effort: $("cEffort").value, thinking_budget: $("cBudget").value.trim(), idle_release: $("cIdle").value.trim(),
+  };
+}
+const cfgMsg = r => { $("cfgMsg").textContent = r.message; $("cfgMsg").className = "msgline " + (r.ok ? "ok" : "bad"); };
+$("saveCfg").onclick = async () => { const r = await post("/api/settings", cfgBody()); cfgMsg(r); if (r.ok) cfgDirty = false; tick(); };
+$("saveLoad").onclick = async () => {
+  $("saveLoad").disabled = true; cfgMsg({ok: true, message: loaded() ? "Reloading..." : "Loading..."});
+  const r = await post(loaded() || S.engine.state === "error" ? "/api/reload" : "/api/load", cfgBody());
+  cfgMsg(r); if (r.ok) cfgDirty = false; $("saveLoad").disabled = false; tick();
+};
+const copyBtn = v => `<span class="copy">${esc(v)}<button title="${esc(T("copy_lbl"))}" data-copy="${esc(v)}"><svg class="i"><use href="#i-copy"/></svg></button></span>`;
+document.addEventListener("click", e => { const b = e.target.closest("[data-copy]"); if (b) { navigator.clipboard.writeText(b.dataset.copy).then(() => toast(T("copied")), () => toast(T("copy_fail"))); } });
+
+function renderAbout() {
+  const e = S.engine, st = S.status, h = S.host, sys = S.sys, cfg = e.config || S.settings, base = `http://127.0.0.1:${cfg.port}`;
+  if (!cfgDirty) fillCfg();
+  const a = S.auto_budget;
+  $("autoHint").innerHTML = ["loading", "ready"].includes(e.state)
+    ? (lang === "zh" ? `本次加载预算：<b>${esc(e.budget || "—")}</b>` : `Active budget: <b>${esc(e.budget || "—")}</b>`)
+    : (lang === "zh"
+      ? `当前可腾出 ${fmt(h.reclaimable_mib)} MiB，推荐自动预算 <b>${fmt(a.mib)} MiB</b>${a.fits ? "" : `<span style="color:var(--warn)">（空间较紧，建议关闭部分重度应用）</span>`}`
+      : `Reclaimable ${fmt(h.reclaimable_mib)} MiB → auto budget <b>${fmt(a.mib)} MiB</b>${a.fits ? "" : `<span style="color:var(--warn)"> (tight headroom — consider closing heavy apps)</span>`}`);
+  $("saveLoad").textContent = loaded() || e.state === "error" ? T("save_reload") : T("save_load");
+  const row = (k, v) => `<span>${esc(k)}</span><span>${v}</span>`;
+  const d = Number(cfg.cache_delta || 0);
+  const routingTxt = d > 0 ? `Cache-aware (δ = ${d}, B3 swap ${cfg.prefill_swap !== false ? "ON" : "OFF"})` : `Exact (δ = 0, B3 swap ${cfg.prefill_swap !== false ? "ON" : "OFF"})`;
+  $("infoModel").innerHTML = [
+    row(T("m_model"), esc(cfg.model || S.model)),
+    row(T("m_engine"), `Sparrow ${esc(S.version || "")} (Splash 1.9.2 base)`),
+    row(T("m_routing"), esc(routingTxt)),
+    row(T("m_ctx"), st ? `${fmt(st.context_tokens)} tokens` : `${esc(cfg.context)}`),
+    row(T("m_budget"), e.budget ? `${esc(e.budget)} (${cfg.memory === "auto" ? T("mem_auto") : T("mem_manual")})` : "—"),
+    row(T("m_experts"), st && st.slots ? `${fmt(st.slots)} / ${fmt(st.experts)} (${fmt(st.slots * (st.slot_bytes || 0) / 2 ** 30, 1)} GB)` : "—"),
+    row(T("m_draft"), `DFlash2${st && st.draft_acceptance != null ? ` (${fmt(st.draft_acceptance * 100, 1)}%)` : ""}`),
+    row(T("m_proc"), e.pid ? `PID ${e.pid}` : S.external ? T("ph_idle_ext") : T("ph_unloaded")),
+  ].join("");
+  $("infoMac").innerHTML = [
+    row(T("m_chip"), `${esc(sys.chip || "—")} · ${sys.cpu_cores || "—"} CPU / ${sys.gpu_cores || "—"} GPU`),
+    row(T("m_ram"), `${fmt(h.total_mib / 1024)} GB Unified Memory`),
+    row(T("m_reclaim"), `${fmt(h.reclaimable_mib)} MiB (macOS reserve: ${h.reserve_mib} MiB)`),
+    row(T("m_swap"), `${fmt(h.swap_used_mib / 1024, 1)} / ${fmt(h.swap_total_mib / 1024, 1)} GB`),
+  ].join("");
+  $("infoConn").innerHTML = [
+    row(T("c_oai"), copyBtn(base + "/v1")),
+    row(T("c_ant"), copyBtn(base)),
+    row(T("c_mname"), copyBtn(S.model)),
+    row(T("c_builtin"), `<a href="${base}/" target="_blank" style="color:var(--accent)">${base}/</a>`),
+    row(T("c_local"), esc(T("c_local_val"))),
+  ].join("");
+  const attMap = T("att_res");
+  $("attBody").innerHTML = (e.attempts || []).map(t => `<tr><td>${t.time}</td><td>${esc(t.budget)}</td><td>${fmt(t.reclaimable_before)}</td><td>${t.refusals}</td><td>${fmt(t.reclaimable_at_refusal)}</td><td>${esc(attMap[t.result] || t.result)}</td></tr>`).join("")
+    || `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">${esc(T("no_att"))}</td></tr>`;
+}
+
+/* ---------- loop ---------- */
+function render() {
+  if (!S) return;
+  const [ph, text] = phase();
+  $("pill").className = "pill " + ph; $("pill").textContent = text;
+  const canUnload = loaded() || S.engine.state === "error";
+  $("mainBtn").textContent = canUnload ? T("unload") : T("load");
+  $("mainBtn").className = "btn" + (canUnload ? "" : " primary");
+  $("mainBtn").disabled = S.engine.state === "unloading" || (S.external && !canUnload);
+  $("sendBtn").disabled = !ctrl && !usable();
+  if ($("monitor").classList.contains("on")) renderMonitor();
+  if ($("about").classList.contains("on")) renderAbout();
+  if ($("chat").classList.contains("on") && !msgs.length) renderThread();
+}
+async function tick() {
+  try { S = await (await fetch("/api/state")).json(); render(); renderLogs(); }
+  catch { $("pill").className = "pill error"; $("pill").textContent = T("panel_offline"); }
+}
+$("logsBox").addEventListener("toggle", renderLogs);
+applyLang(); applyTheme();
+show(["chat", "monitor", "about"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "chat");
+tick(); setInterval(tick, 2000);
+window.addEventListener("resize", render);
+</script>
+</body>
+</html>

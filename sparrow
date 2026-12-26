@@ -1,0 +1,106 @@
+#!/bin/sh
+set -eu
+
+# Resolve symlinks so ./sparrow works when linked onto PATH.
+script=$0
+while [ -L "$script" ]; do
+    target=$(readlink -- "$script")
+    case $target in
+        /*) script=$target ;;
+        *) script=$(dirname -- "$script")/$target ;;
+    esac
+done
+ROOT=$(CDPATH= cd -P -- "$(dirname -- "$script")" && pwd -P)
+
+find_python() {
+    for py in "$ROOT/python/bin/python3" "$ROOT/.venv/bin/python" python3.13 python3.12 python3.14 python3; do
+        if (test -x "$py" 2>/dev/null || command -v "$py" >/dev/null 2>&1) \
+            && "$py" -c 'import sys; raise SystemExit(not ((3, 12) <= sys.version_info[:2] < (3, 15)))' \
+                >/dev/null 2>&1; then
+            printf '%s\n' "$py"
+            return 0
+        fi
+    done
+    return 1
+}
+
+usage() {
+    cat <<'EOF'
+Sparrow — Low-memory local inference engine for 16GB Apple Silicon Macs
+(Engine derived from Splash, Apache-2.0 · Web UI inspired by Strata)
+
+Usage:
+  ./sparrow panel [--port 8787] [--no-browser] [--keep-engine]
+      Start the bilingual Web Control & Chat Panel and open it in your browser.
+
+  ./sparrow serve --model <owner/repo[:variant]> [options]
+      Start the OpenAI/Anthropic-compatible inference server directly.
+      Example (16GB Mac, 96K context):
+        SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
+        ./sparrow serve --model unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS \
+          --language-only --max-memory 7424M --max-context 96K \
+          --max-concurrent-requests 1
+
+  ./sparrow --version
+  ./sparrow <splash-subcommand> [args...]
+      Any standard Splash CLI command (e.g. opencode, claude, codex).
+EOF
+}
+
+case "${1:-}" in
+    ""|-h|--help|help)
+        usage
+        exit 0
+        ;;
+    panel)
+        shift
+        PORT=8787
+        OPEN_BROWSER=1
+        PASS_ARGS=""
+        PREV=""
+        for arg in "$@"; do
+            if [ "$PREV" = "--port" ]; then
+                PORT="$arg"
+                PREV=""
+                continue
+            fi
+            case "$arg" in
+                --port) PREV="--port" ;;
+                --no-browser) OPEN_BROWSER=0 ;;
+            esac
+        done
+        PY=$(command -v python3 || true)
+        if [ -z "$PY" ]; then
+            echo "Sparrow panel requires python3." >&2
+            exit 1
+        fi
+        if [ "$OPEN_BROWSER" = "1" ] && command -v open >/dev/null 2>&1; then
+            ( sleep 1.2; open "http://127.0.0.1:$PORT" ) &
+        fi
+        exec "$PY" -I -B "$ROOT/panel/server.py" "$@"
+        ;;
+esac
+
+# Packaged prebuilt release: bootstrap a local Python venv once if needed (no Xcode required).
+if [ -f "$ROOT/release.json" ] && [ ! -x "$ROOT/python/bin/python3" ]; then
+    SYS_PY=$(find_python || true)
+    if [ -z "$SYS_PY" ]; then
+        echo "Sparrow requires Python 3.12, 3.13, or 3.14." >&2
+        echo "Install Python (e.g. 'brew install python@3.13') and run again." >&2
+        exit 1
+    fi
+    echo "First-time setup: creating Python environment for Sparrow in $ROOT/python ..." >&2
+    "$SYS_PY" -m venv "$ROOT/python"
+    "$ROOT/python/bin/python3" -m pip install --upgrade pip >/dev/null
+    "$ROOT/python/bin/python3" -m pip install -r "$ROOT/install/requirements.txt"
+fi
+
+PY=$(find_python || true)
+if [ -z "$PY" ]; then
+    echo "Sparrow requires Python 3.12, 3.13, or 3.14." >&2
+    echo "Install Python (e.g. 'brew install python@3.13') and try again." >&2
+    exit 1
+fi
+
+export PYTHONDONTWRITEBYTECODE=1
+exec "$PY" -s -u "$ROOT/install/launcher.py" "$@"
