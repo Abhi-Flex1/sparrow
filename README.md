@@ -182,6 +182,12 @@ Sparrow preserves upstream `incoai/splash` Git history and maintains its engine 
 
 ## License & Acknowledgments
 
-- Licensed under the **[Apache License 2.0](LICENSE)**. See [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
-- Core inference engine, Metal 4 kernels, and DFlash2 speculative decoding: **[incoai/splash](https://github.com/incoai/splash)**.
-- Web control panel visual layout inspired by **Strata**.
+Sparrow is licensed under the **[Apache License 2.0](LICENSE)** (see [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)). We deeply appreciate the open-source projects and researchers whose code, benchmarks, and architectural insights made Sparrow possible:
+
+- **[incoai/splash](https://github.com/incoai/splash)** *(Apache 2.0)* — The core inference engine, Metal 4 / MPP kernels, ARC `SlotRecycler`, SSD-streamed `ExpertStore`, and [DFlash2](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) speculative decoding integration.
+- **[IPADS-SAI/Mobiinfer-Android](https://github.com/IPADS-SAI/Mobiinfer-Android)** — Inspired **Stage B3 (`SPLASH_PREFILL_SWAP`)** prefill↔decode memory borrowing (reclaiming prefill-only buffers for decode expert slots, inspired by [PR #92](https://github.com/IPADS-SAI/Mobiinfer-Android/pull/92)), as well as our cross-layer decode prefetch capping (`SPLASH_AHEAD_CAP`) and per-layer miss diagnostics (`SPLASH_LAYER_STATS`).
+- **[Layr-Labs/mlxfast-qwen4-35b-a3b-engine](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine)** *(Yukon Qwen4-35B-A3B benchmark community, e.g. [#1100](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1100), [#1123](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1123), [#1148](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1148), [#1162](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1162))* — Inspired workspace/scratch memory reuse, KV reservation auditing (leading to **Stage B2** spill-reserve reclamation), and strict `temperature=0` bit-exactness verification discipline.
+- **sushi (`--expert-cache-bias`)** — Inspired our **cache-aware MoE decode routing (`SPLASH_CACHE_DELTA` / `SPLASH_CACHE_PREDICT`)**, adding a small selection-time logit bonus for experts already resident in unified memory while keeping selected weights unbiased.
+- **[erfanzar/inferrax](https://github.com/erfanzar/inferrax)** — Informed our comparative auditing of hard expert-cache ceilings, SLRU vs. ARC cache eviction, DFlash2 adaptive verification width, and deferred speculative rollback.
+- **Strata** — Visual design inspiration for Sparrow's standalone bilingual Web Control & Chat Panel (`panel/`).
+- **Model & Quantization Ecosystem** — **Qwen Team** ([`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B)), **AtomicChat** ([`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF)), **Inco / RadixArk / z-lab** ([`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2)), **Unsloth**, and **mlx-community**.

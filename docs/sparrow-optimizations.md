@@ -62,5 +62,14 @@ All engine changes are exported cleanly in [patches/sparrow-1.9.2.patch](../patc
 
 ### Things Tested and Intentionally Kept Off / Native
 - **`--expert-file-cache on`**: Slower on 16GB Macs with active swap (`22.99` vs `27.56 tok/s`); keep off.
-- **Prefill GPU/SSD overlap tuning**: Prefill GPU active time is already 99.6% of wall time (`work_ms` < 10%); keep native.
-- **Speculative verify width (`CostLine::choose`)**: Splash's native cost model automatically widens `rows/cyc` once B3 lowers `work_ms`; keep native.
+- **Prefill GPU/SSD overlap tuning** *(audited against `erfanzar/inferrax`)*: Prefill GPU active time is already 99.6% of wall time (`work_ms` < 10%); keep native.
+- **Speculative verify width (`CostLine::choose`) & deferred rollback** *(audited against `erfanzar/inferrax` and `Layr-Labs/mlxfast-qwen4-35b-a3b-engine`)*: Splash's native cost model automatically widens `rows/cyc` once B3 lowers `work_ms`, and Splash already implements deferred rollback via parity-swapped GDN cells; keep native.
+
+## 4. Open-Source Attribution & Inspiration
+
+- **Core engine**: [incoai/splash](https://github.com/incoai/splash) (Apache-2.0)
+- **Stage B3 (`SPLASH_PREFILL_SWAP`) & decode prefetch / per-layer miss analysis**: Inspired by [IPADS-SAI/Mobiinfer-Android](https://github.com/IPADS-SAI/Mobiinfer-Android) ([PR #92](https://github.com/IPADS-SAI/Mobiinfer-Android/pull/92))
+- **Stage B2 memory reservation audit & bit-exactness discipline**: Inspired by [Layr-Labs/mlxfast-qwen4-35b-a3b-engine](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine) (Yukon Qwen4-35B-A3B benchmark community)
+- **Cache-aware MoE decode routing (`SPLASH_CACHE_DELTA`)**: Inspired by `sushi` (`--expert-cache-bias`)
+- **Cache eviction / speculative verify & rollback audit**: Informed by [erfanzar/inferrax](https://github.com/erfanzar/inferrax)
+- **Web UI design**: Inspired by Strata
