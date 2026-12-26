@@ -1,3 +1,4 @@
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 #include "model/Runtime.hpp"
 #ifdef SPLASH_RUNTIME_INSTRUMENTATION
 #include "model/RuntimeInstrumentation.hpp"
@@ -461,6 +462,9 @@ struct Runtime::Impl {
   std::unique_ptr<DecodeArena> decodeArena;
   // The arenas and the target's scratch, given back with the weights while the engine holds no request.
   std::optional<StepScratch> scratch;
+  // Sparrow (Stage B3): true while a multi-pass prefill is paused between
+  // passes and still holds intermediate state in prefill scratch.
+  bool prefillPassInProgress = false;
   // Each lane's page tables, as views of its PageTable tensor.
   std::vector<std::vector<MetalBuffer>> laneTableViews;
   // Every state lane's penalty words, bound whole: a request's state lane need not be its batch lane.
@@ -691,14 +695,22 @@ struct Runtime::Impl {
     }
     prefillArena = std::make_unique<PrefillArena>(backend, geometry, operators);
     decodeArena = std::make_unique<DecodeArena>(backend, geometry, operators);
-    std::vector<MetalBuffer> scratchBuffers = targetModel->scratchBuffers();
-    std::ranges::copy(decodeArena->buffers(), std::back_inserter(scratchBuffers));
-    scratchBuffers.push_back(prefillArena->buffer());
-    scratch.emplace(backend, std::move(scratchBuffers), [this] {
-      prefillArena->writeConstants(geometry);
-      decodeArena->writeConstants();
-      targetModel->writeScratchConstants();
-    });
+    // Sparrow (Stage B3): separate decode-needed scratch from prefill-only
+    // scratch so prefill scratch can be loaned 1-for-1 to ExpertStore during decode.
+    std::vector<MetalBuffer> decodeScratchBuffers = targetModel->decodeScratchBuffers();
+    std::ranges::copy(decodeArena->buffers(), std::back_inserter(decodeScratchBuffers));
+    std::vector<MetalBuffer> prefillScratchBuffers = targetModel->prefillScratchBuffers();
+    prefillScratchBuffers.push_back(prefillArena->buffer());
+    scratch.emplace(
+        backend, std::move(decodeScratchBuffers), std::move(prefillScratchBuffers),
+        [this] {
+          decodeArena->writeConstants();
+          targetModel->writeDecodeScratchConstants();
+        },
+        [this] {
+          prefillArena->writeConstants(geometry);
+          targetModel->writePrefillScratchConstants();
+        });
     constexpr uint64_t tableBytes = uint64_t{kMaximumPageTableEntries} * sizeof(SplashKvPage);
     for (uint32_t lane = 0; lane < geometry.target.lanes; ++lane) {
       const MetalBuffer tables = decodeArena->get(lane, DecodeTensor::PageTable);
@@ -1265,8 +1277,8 @@ struct Runtime::Impl {
     if (!rotatedRows && !draftRows) return;
     ops::RoPE::addTables(
         graph, std::move(targetPositions), std::move(draftPositions),
-        prefillArena->get(PrefillTensor::TargetInverseFrequencies),
-        prefillArena->get(PrefillTensor::DraftInverseFrequencies),
+        decodeArena->get(0, DecodeTensor::TargetInverseFrequencies),
+        decodeArena->get(0, DecodeTensor::DraftInverseFrequencies),
         std::move(targetCos), std::move(targetSin), std::move(draftCos),
         std::move(draftSin),
         {.target_rows = rotatedRows,
@@ -2657,7 +2669,7 @@ struct Runtime::Impl {
     QwenTargetPrefillBuffers buffers = targetBuffers(target, 0);
     buffers.linearScratch = decodeArena->linearScratch();
     buffers.denseGateScratch = decodeArena->gateScratch();
-    buffers.ropeInverseFrequencies = prefillArena->get(PrefillTensor::TargetInverseFrequencies);
+    buffers.ropeInverseFrequencies = decodeArena->get(0, DecodeTensor::TargetInverseFrequencies);
     buffers.laneRows = decodeArena->batchSlice(DecodeTensor::LaneLayout, lanes);
     std::vector<MetalBuffer> current(lanes), next(lanes), currentTapes(lanes), nextTapes(lanes);
     std::array<uint32_t, kLaneCount> paths{};
@@ -2867,7 +2879,7 @@ struct Runtime::Impl {
     // A target without RoPE builds no target tables.
     if (geometry.target.rotaryPairs)
       ops::RoPE::addTreeTables(graph, layout, tree, anchors.first(step.lanes),
-                               prefillArena->get(PrefillTensor::TargetInverseFrequencies),
+                               decodeArena->get(0, DecodeTensor::TargetInverseFrequencies),
                                decodeArena->lanesRows(TargetTensor::RopeCos, step.lanes),
                                decodeArena->lanesRows(TargetTensor::RopeSin, step.lanes), step,
                                geometry.target.ropeScaling.attentionFactor(), geometry.target.rotaryPairs);
@@ -3369,6 +3381,18 @@ Runtime::submit(const BatchPlan &plan, std::span<const ModelBatchItem> items,
   case WorkKind::Prefill:
     return prefillAsync(plan, items, std::move(completion));
   case WorkKind::Decode:
+    // Sparrow (Stage B3): during regular decode with no multi-pass prefill
+    // paused and no replyDraft borrowing prefillArena, swap prefill scratch
+    // 1-for-1 into ExpertStore's decode-borrow chunks.
+    if (plan.decodeStage == DecodeStage::Regular && !impl_->prefillPassInProgress && !impl_->replyDraft &&
+        impl_->scratch && !impl_->scratch->prefillReleased()) {
+      if (ExpertStore *store = impl_->model.expertStore(); store && store->hasDecodeBorrow()) {
+        impl_->backend.settleTail();
+        if (impl_->scratch->releasePrefill() > 0 && !store->growDecodeBorrow()) {
+          impl_->scratch->restorePrefill();
+        }
+      }
+    }
     return decodeAsync(plan, items, std::move(completion));
   }
   throw std::logic_error("unknown model work kind");
@@ -3378,6 +3402,13 @@ std::unique_ptr<ModelBatchTicket>
 Runtime::prefillAsync(const BatchPlan &plan,
                       std::span<const ModelBatchItem> items,
                       std::function<void()> completion) {
+  // Sparrow (Stage B3): restore prefill scratch from ExpertStore decode-borrow
+  // chunks before encoding any prefill command.
+  if (impl_->scratch && impl_->scratch->prefillReleased()) {
+    impl_->dropDraftAhead();
+    if (ExpertStore *store = impl_->model.expertStore()) static_cast<void>(store->releaseDecodeBorrow());
+    impl_->scratch->restorePrefill();
+  }
   impl_->requireCommand(plan, items);
   validatePlan(plan, items, WorkKind::Prefill);
   impl_->replyDraft.reset();
@@ -3386,6 +3417,7 @@ Runtime::prefillAsync(const BatchPlan &plan,
   }
   const QwenPrefillLayers layers = impl_->passLayers(plan);
   const bool begins = !layers.first, ends = layers.end == impl_->geometry.target.layers;
+  impl_->prefillPassInProgress = !ends;
 
   std::vector<Impl::Request *> entries(items.size());
   // An abandoned command's passes may have left blocks here.
@@ -3806,6 +3838,12 @@ std::shared_ptr<StateReservation> Runtime::reserveState(uint64_t requestId, uint
 bool Runtime::capturesInDecode() const noexcept { return impl_->capturesInDecode(); }
 
 std::shared_ptr<StateReservation> Runtime::borrowReply(uint64_t requestId) {
+  // Sparrow (Stage B3): never loan prefillArena as a ReplyDraft when
+  // prefillArena is reserved for 1-for-1 decode expert borrowing.
+  if (const ExpertStore *store = impl_->model.expertStore(); store && store->hasDecodeBorrow())
+    return {};
+  if (impl_->scratch && impl_->scratch->prefillReleased())
+    return {};
   const auto layout = impl_->states.layout();
   const uint64_t cell = layout.target.cachedCellBytes();
   if (!cell)
@@ -3982,6 +4020,7 @@ void Runtime::end(uint64_t requestId) {
   if (found->second.resident)
     impl_->releaseLane(found->second);
   impl_->requests.erase(found);
+  if (impl_->requests.empty()) impl_->prefillPassInProgress = false;
   impl_->releaseLeftStaging();
 }
 
@@ -4473,6 +4512,11 @@ void Runtime::setAneFfn(ops::AneFfn *split) {
 }
 
 void Runtime::withPrefillFfn(const PrefillFfnUse &use) {
+  if (impl_->scratch && impl_->scratch->prefillReleased()) {
+    impl_->dropDraftAhead();
+    if (ExpertStore *store = impl_->model.expertStore()) static_cast<void>(store->releaseDecodeBorrow());
+    impl_->scratch->restorePrefill();
+  }
   const QwenTargetPrefillBuffers buffers = prefillBuffers(*impl_->prefillArena, 0);
   use(buffers.ffn(), buffers.hidden);
 }

@@ -1,4 +1,5 @@
 #pragma once
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 
 #include "ops/Vision.hpp"
 #include "DFlashDraft.hpp"
@@ -51,6 +52,7 @@ struct ModelLoadOptions final {
   uint64_t expertMemoryBytes = 0;
   uint64_t expertLentBytes = 0;
   double expertFloorShare = 1.0;
+  uint64_t expertDecodeBorrowBytes = 0;
   bool expertFileCache = false;
   std::shared_ptr<SsdReaders> readers;
   gguf::Float16Weights weights = gguf::Float16Weights::Published;

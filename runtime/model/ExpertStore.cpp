@@ -1,3 +1,4 @@
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 #include "model/ExpertStore.hpp"
 #include "AwakeClock.hpp"
 #include "Checked.hpp"
@@ -18,12 +19,14 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <iomanip>
 #include <limits>
 #include <mutex>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -36,9 +39,9 @@ namespace {
 // A round that stops a read-ahead waits for the pieces its readers took.
 constexpr uint64_t kAheadPieceBytes = 512 << 10;
 constexpr uint64_t kPrefillPieceBytes = 1 << 20;
-constexpr unsigned kAheadReaders = 4;
+constexpr unsigned kAheadReaders = 8;
 // Rows of one staging round (Impl::cycleLoad).
-constexpr uint32_t kCycleRows = 32;
+constexpr uint32_t kCycleRows = 16;
 // Experts an idle store reads at once, of the block that lacks the most: a chunk that goes takes a few of every block.
 constexpr uint32_t kFillExperts = 8;
 // A load of at least this many routes per expert of a block routes nearly all of them.
@@ -263,6 +266,8 @@ struct ExpertStore::Impl {
     gguf::StreamedExperts experts;
     std::vector<uint32_t> slot; // kNoSlot when not resident
     uint32_t resident = 0;
+    uint64_t decodeRouted = 0;  // Sparrow (Stage C2): per-layer decode stats
+    uint64_t decodeRead = 0;
     // These predict the block's routes (bind).
     ops::QuantizedSegment router, scalarGate;
     metal::MetalBuffer selectionBias;
@@ -288,6 +293,17 @@ struct ExpertStore::Impl {
   // The readers write into this store's memory.
   ~Impl() {
     if (ahead.batch) readers->stop(*ahead.batch);
+    if (const char *v = std::getenv("SPLASH_LAYER_STATS"); v && std::string(v) == "1") {
+      std::ostringstream out;
+      out << "Sparrow per-layer decode stats (layer:miss/routed:hit%):";
+      for (size_t i = 0; i < blocks.size(); ++i) {
+        if (!blocks[i].decodeRouted) continue;
+        const double hit = 100.0 * double(blocks[i].decodeRouted - blocks[i].decodeRead) / double(blocks[i].decodeRouted);
+        out << " L" << i << "=" << blocks[i].decodeRead << "/" << blocks[i].decodeRouted
+            << "(" << std::fixed << std::setprecision(1) << hit << "%,res=" << blocks[i].resident << ")";
+      }
+      logLine(out.str());
+    }
   }
 
   // Round `round` of `rounds` of a block's load; `predicted` when the step also predicted the next block's routes.
@@ -431,6 +447,10 @@ struct ExpertStore::Impl {
   bool fillFailed = false;
   ExpertStoreStats counters;
   uint64_t fixedBytes = 0;
+  // Sparrow (Stage B3): elastic chunks reserved exclusively for 1-for-1 decode
+  // borrowing of released prefill scratch.
+  bool decodeBorrowOnly = false;
+  uint64_t decodeBorrowReserved = 0;
   mutable std::mutex statsMutex;
   ExpertStoreStats published;
   bool released = false;
@@ -463,6 +483,7 @@ void ExpertStore::Impl::route(uint32_t index, std::span<const std::span<const Mo
   ++serial;
   pendingBlock = index;
   uint32_t *loadTable = static_cast<uint32_t *>(loadTables.contents()) + uint64_t{index} * shape.experts;
+  uint64_t routedCount = 0;
   for (std::span<const MoeTileDescriptor> tiles : parts)
     for (const MoeTileDescriptor &tile : tiles) {
       // Ids from shape.experts on are the shared expert's.
@@ -470,6 +491,7 @@ void ExpertStore::Impl::route(uint32_t index, std::span<const std::span<const Mo
       if (expert >= shape.experts || routedIn[expert] == serial) continue;
       routedIn[expert] = serial;
       ++use.routed;
+      ++routedCount;
       if (const uint32_t slot = block.slot[expert]; slot != kNoSlot) {
         size.recycling.touch(slot, serial, chunk);
         loadTable[expert] = slot;
@@ -491,6 +513,10 @@ void ExpertStore::Impl::route(uint32_t index, std::span<const std::span<const Mo
     ++counters.resident;
   }
   use.read += pending.size();
+  if (&use == &counters.uses[static_cast<size_t>(LoadUse::Decode)]) {
+    block.decodeRouted += routedCount;
+    block.decodeRead += pending.size();
+  }
 }
 
 const ExpertStore::Impl::Group &ExpertStore::Impl::addGroup(Reads &reads, uint32_t index, uint32_t expert,
@@ -1023,7 +1049,8 @@ void ExpertStore::Impl::countBounds() {
     counters.capChunks += layout.chunks;
     // Not the cap less the loan, which the last expert may cut.
     counters.chargedBytes += arenaBytes(
-        size.layout, counters.lent ? layout.first(layout.floorChunks - layout.loanChunks) : layout.slotsWithoutLoan);
+        size.layout, (counters.lent || decodeBorrowOnly) ? layout.first(layout.floorChunks - layout.loanChunks)
+                                                         : layout.slotsWithoutLoan);
     for (uint32_t chunk = 0; chunk < layout.chunks; ++chunk) {
       const uint64_t bytes = size.buffers[chunk].sizeBytes();
       counters.capBytes += bytes;
@@ -1048,16 +1075,21 @@ void ExpertStore::Impl::countLive() {
 void ExpertStore::Impl::publish() {
   const bool resizes = !released && failure.empty();
   const uint32_t shrinking = resizes ? shrinkingSize() : kNoSlot, growing = resizes ? growingSize() : kNoSlot;
-  // In the order releaseAboveFloor() gives them back; a size's last chunk may be smaller.
-  counters.releaseUnits.clear();
-  if (shrinking != kNoSlot) {
-    std::vector<uint32_t> live;
-    for (const Size &size : sizes) live.push_back(size.chunks.liveChunks());
-    for (uint32_t index = shrinking; index != kNoSlot; index = shrinkingSize(live))
-      counters.releaseUnits.push_back(sizes[index].buffers[--live[index]].sizeBytes());
+  if (decodeBorrowOnly) {
+    counters.releaseUnits.clear();
+    counters.growUnitBytes = 0;
+  } else {
+    // In the order releaseAboveFloor() gives them back; a size's last chunk may be smaller.
+    counters.releaseUnits.clear();
+    if (shrinking != kNoSlot) {
+      std::vector<uint32_t> live;
+      for (const Size &size : sizes) live.push_back(size.chunks.liveChunks());
+      for (uint32_t index = shrinking; index != kNoSlot; index = shrinkingSize(live))
+        counters.releaseUnits.push_back(sizes[index].buffers[--live[index]].sizeBytes());
+    }
+    counters.growUnitBytes =
+        growing == kNoSlot ? 0 : sizes[growing].buffers[sizes[growing].chunks.liveChunks()].sizeBytes();
   }
-  counters.growUnitBytes =
-      growing == kNoSlot ? 0 : sizes[growing].buffers[sizes[growing].chunks.liveChunks()].sizeBytes();
   const std::lock_guard lock(statsMutex);
   published = counters;
   published.failure = failure;
@@ -1105,14 +1137,21 @@ void ExpertStore::Impl::load(uint32_t index, LoadUse loadUse, uint32_t rows, boo
     }
     // A long chunk's next block is read by readBlockAhead.
     if (predicted) {
-      std::vector<uint32_t> experts;
-      for (const uint32_t expert : predictedExperts(rows, routed)) {
-        if (blocks[index + 1].slot[expert] != kNoSlot) continue;
-        experts.push_back(expert);
-        // Further guesses compete with demand reads on decode.
-        if (loadUse == LoadUse::Decode) break;
+      // Sparrow (Stage C1): SPLASH_AHEAD_CAP=N limits decode read-ahead to top
+      // N predicted uncached experts (default 1 = Splash 1.9.2; 0 = unlimited; < 0 = off).
+      static const int aheadCap = [] {
+        const char *v = std::getenv("SPLASH_AHEAD_CAP");
+        return v ? std::atoi(v) : 1;
+      }();
+      if (loadUse != LoadUse::Decode || aheadCap >= 0) {
+        std::vector<uint32_t> experts;
+        for (const uint32_t expert : predictedExperts(rows, routed)) {
+          if (blocks[index + 1].slot[expert] != kNoSlot) continue;
+          experts.push_back(expert);
+          if (loadUse == LoadUse::Decode && aheadCap > 0 && static_cast<int>(experts.size()) >= aheadCap) break;
+        }
+        planAhead(index + 1, experts, use);
       }
-      planAhead(index + 1, experts, use);
     }
   } catch (const std::exception &error) {
     abandon();
@@ -1184,8 +1223,38 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed, 
     }
     return low;
   };
+  const bool useDecodeBorrow =
+      options.decodeBorrowBytes > 0 && options.lentBytes == 0 && options.loanBytes == 0;
   const double plannedShare = shareOf(options.memoryBytes);
-  const double capShare = shareOf(options.memoryBytes + options.lentBytes);
+  uint64_t capBudget =
+      useDecodeBorrow ? options.memoryBytes + options.decodeBorrowBytes : options.memoryBytes + options.lentBytes;
+  const uint64_t elasticBytesOpt =
+      useDecodeBorrow ? std::max(options.elasticChunkBytes, options.decodeBorrowBytes) : options.elasticChunkBytes;
+  double capShare = shareOf(capBudget);
+  if (useDecodeBorrow) {
+    // Ensure summed elastic chunk bytes strictly fit inside decodeBorrowBytes.
+    for (int iter = 0; iter < 16; ++iter) {
+      uint64_t totalElastic = 0;
+      for (uint32_t index = 0; index < impl.sizes.size(); ++index) {
+        const Impl::Size &size = impl.sizes[index];
+        if (!size.streams) continue;
+        const ExpertSlotPlanes sp{size.layout[0].planes, size.layout[1].planes, size.layout[2].planes};
+        const auto s = static_cast<uint32_t>(slotsAt(index, capShare));
+        const auto f = static_cast<uint32_t>(options.floorShare * double(slotsAt(index, plannedShare)));
+        const ExpertChunkLayout cl =
+            streamedExpertChunkLayout(sp, s, f, shape.experts, largest, elasticBytesOpt, 0, slotsAt(index, 1.0));
+        for (uint32_t chunk = cl.floorChunks; chunk < cl.chunks; ++chunk) {
+          const uint64_t held = cl.held(chunk);
+          for (size_t z = 0; z < 3; ++z)
+            for (size_t plane = 0; plane < 3; ++plane)
+              totalElastic += alignWeightOffset(held * size.layout[z].planes[plane]);
+        }
+      }
+      if (totalElastic <= options.decodeBorrowBytes || capBudget <= options.memoryBytes + (4ULL << 20)) break;
+      capBudget -= (4ULL << 20);
+      capShare = shareOf(capBudget);
+    }
+  }
   const auto streamedBytes = [&](uint32_t size) {
     return impl.sizes[size].streams ? double(arenaBytes(impl.sizes[size].layout, slotsAt(size, capShare))) : 0.0;
   };
@@ -1203,7 +1272,7 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed, 
       impl.counters.slotBytes.push_back(slotBytes);
       const auto loan = static_cast<uint64_t>(double(options.loanBytes) * (streamedBytes(index) / allStreamed));
       size.chunkLayout = streamedExpertChunkLayout(slotPlanes, slots, floorSlots, shape.experts, largest,
-                                                   options.elasticChunkBytes, loan / slotBytes, slotsAt(index, 1.0));
+                                                   elasticBytesOpt, loan / slotBytes, slotsAt(index, 1.0));
       loanLeft -= size.chunkLayout.loanSlots() * slotBytes;
     } else {
       size.chunkLayout = wholeExpertChunkLayout(slotPlanes, slots, largest);
@@ -1274,6 +1343,7 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed, 
         planes.push_back(regionBytes[1] ? backend.view(buffer, regions[z][1], held * regionBytes[1]) : meta);
         planes.push_back(meta);
       }
+      if (useDecodeBorrow && chunk >= chunks.floorChunks) impl.decodeBorrowReserved += bytes;
     }
     size.chunks = ops::ExpertChunks::of(std::move(planes), chunks.floorSlots, chunks.chunkSlots, size.slots,
                                         size.routed[0], size.routed[1], size.routed[2]);
@@ -1282,6 +1352,7 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed, 
     size.ownerBlock.assign(size.slots, kNoSlot);
     size.ownerExpert.assign(size.slots, kNoSlot);
   }
+  if (useDecodeBorrow && impl.decodeBorrowReserved > 0) impl.decodeBorrowOnly = true;
   impl.places = stagingOf(geometry, shape);
   if (options.fileCache) impl.openDecodeFiles();
   impl.taken.assign(impl.places.count, 0);
@@ -1377,9 +1448,18 @@ void ExpertStore::addLoad(metal::CommandGraph &graph, std::span<const ops::MoeLo
     const ops::MoeBuffers &step = *parts.front().buffers;
     routed = {step.lanes, step.laneRows};
     const Impl::Block &next = impl.blocks[block + 1];
+    // Sparrow: with SPLASH_CACHE_PREDICT=1 the prediction routes like the
+    // cache-aware routing will (SPLASH_CACHE_DELTA), by the next block's slots.
+    static const bool cachePredict = [] {
+      const char *value = std::getenv("SPLASH_CACHE_PREDICT");
+      return value && std::string(value) == "1";
+    }();
+    const metal::MetalBuffer nextSlots =
+        impl.backend.view(impl.tables, uint64_t{block + 1} * impl.shape.experts * sizeof(uint32_t),
+                          uint64_t{impl.shape.experts} * sizeof(uint32_t));
     ops::MoE::addRoutes(graph, step.input, next.router, next.scalarGate, next.selectionBias, impl.predictionScores,
                         impl.predictionRoutes, impl.predictionWeights, rows, shape,
-                        parts.front().plan->configuration().router);
+                        parts.front().plan->configuration().router, cachePredict ? &nextSlots : nullptr);
   }
   // An idle GPU takes about as long to come back to full speed as a cycle's load lasts.
   const metal::HostStepGpu gpu = cycle ? metal::HostStepGpu::Awake : metal::HostStepGpu::Idle;
@@ -1564,6 +1644,67 @@ metal::AllocationResult ExpertStore::growTowardCap(const metal::AllocationAdmiss
           " MiB, its slots empty; ", impl.counters.chunks, " of ", impl.counters.capChunks, " chunks hold ",
           impl.counters.slots, " slots.");
   return {};
+}
+
+bool ExpertStore::hasDecodeBorrow() const noexcept { return impl_->decodeBorrowOnly; }
+
+uint64_t ExpertStore::decodeBorrowReservedBytes() const noexcept { return impl_->decodeBorrowReserved; }
+
+bool ExpertStore::growDecodeBorrow() {
+  std::lock_guard lock(impl_->mutex);
+  Impl &impl = *impl_;
+  if (!impl.decodeBorrowOnly || impl.released || !impl.failure.empty() || impl.backend.commandInFlight()) return false;
+  uint64_t addedBytes = 0;
+  uint32_t addedChunks = 0;
+  std::vector<std::pair<uint32_t, uint32_t>> restored;
+  try {
+    for (uint32_t index = 0; index < impl.sizes.size(); ++index) {
+      Impl::Size &size = impl.sizes[index];
+      while (size.chunks.liveChunks() < size.chunks.chunks()) {
+        const uint32_t chunk = size.chunks.liveChunks();
+        const metal::MetalBuffer &buffer = size.buffers[chunk];
+        impl.backend.restoreMemory(buffer);
+        restored.emplace_back(index, chunk);
+        size.recycling.resize(size.chunkLayout.first(chunk + 1));
+        size.chunks.keep(chunk + 1);
+        addedBytes += buffer.sizeBytes();
+        ++addedChunks;
+      }
+    }
+  } catch (...) {
+    for (auto it = restored.rbegin(); it != restored.rend(); ++it) {
+      Impl::Size &size = impl.sizes[it->first];
+      const uint32_t chunk = it->second;
+      size.chunks.keep(chunk);
+      size.recycling.resize(size.chunkLayout.first(chunk));
+      impl.backend.releaseMemory(size.buffers[chunk]);
+    }
+    impl.countLive();
+    impl.publish();
+    return false;
+  }
+  if (!addedChunks) return true;
+  impl.counters.regrows += addedChunks;
+  impl.countLive();
+  impl.publish();
+  logLine("Sparrow (Stage B3) decode borrow grew ", addedChunks, " chunks (", addedBytes >> 20,
+          " MiB): now ", impl.counters.chunks, "/", impl.counters.capChunks, " chunks hold ", impl.counters.slots,
+          " slots (", impl.counters.slots * 100 / std::max<uint64_t>(impl.counters.experts, 1), "%).");
+  return true;
+}
+
+uint64_t ExpertStore::releaseDecodeBorrow() {
+  std::lock_guard lock(impl_->mutex);
+  Impl &impl = *impl_;
+  impl.retireAhead();
+  impl.ahead.block = impl.plan.block = kNoSlot;
+  if (!impl.mayShrink()) return 0;
+  uint64_t bytes = 0;
+  for (uint32_t index = 0; index < impl.sizes.size(); ++index)
+    if (const uint32_t floor = impl.sizes[index].chunkLayout.floorChunks;
+        impl.sizes[index].chunks.liveChunks() > floor)
+      bytes += impl.shrink(index, floor, "for prefill");
+  return bytes;
 }
 
 uint64_t ExpertStore::fixedBytes(const StreamedBlocks &blocks, ops::MoeShape shape) {

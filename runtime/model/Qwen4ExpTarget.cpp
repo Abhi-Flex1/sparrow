@@ -1,3 +1,4 @@
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 #include "model/Qwen4ExpTarget.hpp"
 
 #include "metal/abi/BlockIndexer.h"
@@ -113,6 +114,14 @@ QwenTargetScratchBytes Qwen4ExpTarget::allocatedScratchBytes() const noexcept { 
 std::vector<metal::MetalBuffer> Qwen4ExpTarget::scratchBuffers() const { return steps_.buffers(); }
 
 void Qwen4ExpTarget::writeScratchConstants() { steps_.writeConstants(); }
+
+std::vector<metal::MetalBuffer> Qwen4ExpTarget::prefillScratchBuffers() const { return {steps_.prefillBuffer()}; }
+
+std::vector<metal::MetalBuffer> Qwen4ExpTarget::decodeScratchBuffers() const { return {steps_.decodeBuffer()}; }
+
+void Qwen4ExpTarget::writePrefillScratchConstants() { steps_.writePrefillConstants(); }
+
+void Qwen4ExpTarget::writeDecodeScratchConstants() { steps_.writeDecodeConstants(); }
 
 std::vector<uint32_t> Qwen4ExpTarget::verifyTableRows(const ops::LaneRows &rows) const {
   return steps_.verifyPleRows(rows);

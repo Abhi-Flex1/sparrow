@@ -1,4 +1,5 @@
 #pragma once
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 
 // The Qwen4 architecture's target: every block reads a mix of the residual streams and adds its output to each of
 // them, and full attention sees only the blocks that its indexer selects.
@@ -28,6 +29,10 @@ public:
   [[nodiscard]] QwenTargetScratchBytes allocatedScratchBytes() const noexcept override;
   [[nodiscard]] std::vector<metal::MetalBuffer> scratchBuffers() const override;
   void writeScratchConstants() override;
+  [[nodiscard]] std::vector<metal::MetalBuffer> prefillScratchBuffers() const override;
+  [[nodiscard]] std::vector<metal::MetalBuffer> decodeScratchBuffers() const override;
+  void writePrefillScratchConstants() override;
+  void writeDecodeScratchConstants() override;
   [[nodiscard]] std::vector<metal::MetalBuffer> addPrefill(metal::CommandGraph &graph,
                                                            std::span<const QwenTargetPrefillChunk> chunks,
                                                            const kv::PageStorage &kv, SpilledKvReads &spilled,

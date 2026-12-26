@@ -1,3 +1,4 @@
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 #include "model/Qwen4Steps.hpp"
 
 #include "Checked.hpp"
@@ -215,10 +216,21 @@ Qwen4Steps::Qwen4Steps(const Qwen4ExpWeights &weights, const QwenTargetGeometry 
 std::vector<metal::MetalBuffer> Qwen4Steps::buffers() const { return {prefill_, decode_}; }
 
 void Qwen4Steps::writeConstants() const {
+  writePrefillConstants();
+  writeDecodeConstants();
+}
+
+void Qwen4Steps::writePrefillConstants() const {
   // An adapted shared expert adds its output to `zeros`, and the mix norms count from zero.
-  for (const Qwen4Scratch &scratch : {prefillScratch(0), verifyScratch(geometry_.stepStorageRows())})
-    for (const metal::MetalBuffer &zeros : {scratch.zeros, scratch.normCounters})
-      if (zeros) std::memset(zeros.contents(), 0, zeros.sizeBytes());
+  const Qwen4Scratch scratch = prefillScratch(0);
+  for (const metal::MetalBuffer &zeros : {scratch.zeros, scratch.normCounters})
+    if (zeros) std::memset(zeros.contents(), 0, zeros.sizeBytes());
+}
+
+void Qwen4Steps::writeDecodeConstants() const {
+  const Qwen4Scratch scratch = verifyScratch(geometry_.stepStorageRows());
+  for (const metal::MetalBuffer &zeros : {scratch.zeros, scratch.normCounters})
+    if (zeros) std::memset(zeros.contents(), 0, zeros.sizeBytes());
 }
 
 QwenTargetScratchBytes Qwen4Steps::scratchBytes(const QwenTargetGeometry &geometry, uint64_t tableRowBytes,

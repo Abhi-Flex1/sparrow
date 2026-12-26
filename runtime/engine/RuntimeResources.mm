@@ -1,3 +1,4 @@
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 #include "engine/RuntimeResources.hpp"
 #include "AwakeClock.hpp"
 #include "Checked.hpp"
@@ -16,6 +17,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <iomanip>
 #include <limits>
 #include <numeric>
@@ -964,12 +966,25 @@ RuntimeResources::create(const RuntimeResourcesConfig &config,
   try {
     const auto started = AwakeClock::now();
     backend->restartPeaks();
+    // Sparrow (Stage B3): default ON — reserve decode-only elastic expert
+    // chunks matching sharedPrefillBytes (set SPLASH_PREFILL_SWAP=0 to disable).
+    static const bool prefillSwap = [] {
+      const char *v = std::getenv("SPLASH_PREFILL_SWAP");
+      return !v || std::string(v) != "0";
+    }();
+    uint64_t decodeBorrow = 0;
+    if (prefillSwap && stores.expertBytes > 0 && stores.expertLentBytes == 0) {
+      const uint64_t prefillBytes = runtimeWith(config.lanes, false).sharedPrefillPlannedAllocatedBytes;
+      constexpr uint64_t kMargin = 4ULL << 20;
+      if (prefillBytes > kMargin) decodeBorrow = prefillBytes - kMargin;
+    }
     loaded = model::loadModel(*backend, config.modelRoot, config.model,
                               {.streamedTableBytes = stores.tableBytes,
                                .tableFileCache = config.pleFileCache,
                                .expertMemoryBytes = stores.expertBytes,
                                .expertLentBytes = stores.expertLentBytes,
                                .expertFloorShare = stores.expertFloorShare,
+                               .expertDecodeBorrowBytes = decodeBorrow,
                                .expertFileCache = config.expertFileCache,
                                .readers = readers,
                                .weights = config.weights,

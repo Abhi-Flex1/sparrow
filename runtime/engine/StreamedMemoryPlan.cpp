@@ -1,3 +1,4 @@
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 #include "engine/StreamedMemoryPlan.hpp"
 #include "Checked.hpp"
 #include "metal/abi/PagedAttention.h"
@@ -154,7 +155,20 @@ StreamedMemoryResult planParts(const StreamedMemoryInputs &in, const Part &exper
   // A plan that spills has arenas of its own, at least as large.
   uint64_t spillFloors = 0;
   if (!checkedAdd(floors, saturatingSubtract(spillArenaBytes, arenaBytes), spillFloors)) return overflow();
-  StreamedMemoryPlan plan{.spill = planSpill(in, spillFloors)};
+  // Sparrow (Stage B2): when --max-context asks for a bounded context that
+  // already fits completely in resident KV beside the non-spill floors (and no
+  // explicit --sparse-kv-memory was requested), skip planSpill() so the unused
+  // kv_spill / hot_kv floor (~683 MiB) goes to expert cache instead.
+  bool skipSpill = false;
+  if (in.requestedContextTokens > 0 && !in.hotCacheBytes) {
+    const uint32_t floorBlocks = kvWindowFloorBlocks(layout, in.groupPages);
+    const uint64_t pages = kvBlockPages(layout, kv::pagesOf(kvTokens(in.requestedContextTokens)), floorBlocks);
+    uint64_t budget = pages;
+    while (kvCapacityPagesFor(layout, budget) < pages) ++budget;
+    const uint64_t reqKv = saturatingSubtract(kvPagesCost(layout, budget, floorBlocks), runwayBytes);
+    if (floors <= in.hardBudgetBytes && reqKv <= in.hardBudgetBytes - floors) skipSpill = true;
+  }
+  StreamedMemoryPlan plan{.spill = skipSpill ? KvSpillPlan{} : planSpill(in, spillFloors)};
   KvSpillPlan &spill = plan.spill;
   if (spill.enabled) floors = spillFloors;
   if (!checkedAdd(floors, spill.floorBytes, floors)) return overflow();
@@ -281,7 +295,9 @@ StreamedMemoryResult planParts(const StreamedMemoryInputs &in, const Part &exper
       plan.expertLentBytes = std::min(spill.floorBytes - spill.heldBytes(),
                                       saturatingSubtract(in.experts.storeBytes, plan.expertBytes));
     else
-      plan.expertFloorShare = kExpertFloorShare;
+      // Sparrow (Stage B2): keep 100% of planned expert slots in the floor
+      // so 16GB macOS under warning pressure never drops 15% of slots.
+      plan.expertFloorShare = 1.0;
   }
   return {plan, {}};
 }

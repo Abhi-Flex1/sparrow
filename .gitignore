@@ -11,3 +11,11 @@ __pycache__/
 dist/
 app/.build/
 install/download-token
+# Sparrow local runtime / panel state
+logs/
+panel/settings.json
+engine/
+python/
+release.json
+*.gguf
+*.safetensors

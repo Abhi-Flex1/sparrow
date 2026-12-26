@@ -1,4 +1,5 @@
 #pragma once
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 
 #include "Model.hpp"
 #include "QwenHybridLayout.hpp"
@@ -413,6 +414,12 @@ public:
   // Whole buffers. The constants are written again whenever the step scratch took their memory back.
   [[nodiscard]] virtual std::vector<metal::MetalBuffer> scratchBuffers() const;
   virtual void writeScratchConstants();
+  // Sparrow (Stage B3): separate prefill-only vs decode-needed target scratch
+  // so prefill scratch can be released to ExpertStore during decode.
+  [[nodiscard]] virtual std::vector<metal::MetalBuffer> prefillScratchBuffers() const;
+  [[nodiscard]] virtual std::vector<metal::MetalBuffer> decodeScratchBuffers() const;
+  virtual void writePrefillScratchConstants();
+  virtual void writeDecodeScratchConstants();
 
   [[nodiscard]] const ops::Projection &
   vocabularyProjection() const noexcept;

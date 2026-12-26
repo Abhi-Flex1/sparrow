@@ -1,4 +1,5 @@
 #pragma once
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 
 // Parameter layouts shared by host dispatch code and Metal kernels.
 #ifdef __METAL_VERSION__
@@ -33,6 +34,16 @@ struct MoeBiasedRouteParams {
 
 static_assert(sizeof(MoeBiasedRouteParams) == 20,
               "biased MoE routing parameters are 20 bytes on both sides");
+
+// Sparrow (cache-aware routing): a decode step's routing whose selection
+// ranks the experts the slot table holds `bias` higher in logit.
+struct MoeCacheRouteParams {
+  MoeRouteParams route;
+  float bias;
+};
+
+static_assert(sizeof(MoeCacheRouteParams) == 20,
+              "cache-aware MoE routing parameters are 20 bytes on both sides");
 
 // At most tile_rows routes of one expert: grouped rows [first_row, first_row + rows). Ids from
 // `experts` on are slices of the shared expert.

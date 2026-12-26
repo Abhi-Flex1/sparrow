@@ -1,4 +1,5 @@
 #pragma once
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 
 // Routed experts that stay in their source files and are read into slots when a step routes them.
 // The engine thread resizes the store, the host-step thread loads, the SSD readers read ahead.
@@ -40,6 +41,9 @@ struct ExpertStoreOptions final {
   uint64_t loanBytes = 0;
   // Keep demand reads of small decode steps as reclaimable system file pages, outside memoryBytes.
   bool fileCache = false;
+  // Sparrow (Stage B3): extra bytes reserved above floor for 1-for-1 decode
+  // borrowing of released prefill scratch (zero Metal memory at startup/prefill).
+  uint64_t decodeBorrowBytes = 0;
 };
 
 class ExpertStore final : public ops::MoeExpertStream, public WeightMemory {
@@ -77,6 +81,11 @@ public:
   [[nodiscard]] bool returnLoan(const metal::AllocationAdmission &admit);
   // Takes back the next elastic chunk, its slots free, under `admit`; a refusal leaves it released.
   [[nodiscard]] metal::AllocationResult growTowardCap(const metal::AllocationAdmission &admit);
+  // Sparrow (Stage B3): 1-for-1 decode-borrow chunks backed by released prefill scratch.
+  [[nodiscard]] bool hasDecodeBorrow() const noexcept;
+  [[nodiscard]] uint64_t decodeBorrowReservedBytes() const noexcept;
+  [[nodiscard]] bool growDecodeBorrow();
+  [[nodiscard]] uint64_t releaseDecodeBorrow();
   // The bytes a store of these blocks allocates besides its chunks.
   [[nodiscard]] static uint64_t fixedBytes(const StreamedBlocks &blocks, ops::MoeShape shape);
   // The least memoryBytes the constructor accepts, and those that hold every expert.

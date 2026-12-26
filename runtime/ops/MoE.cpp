@@ -1,3 +1,4 @@
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 #include "ops/MoE.hpp"
 
 #include "metal/abi/ExecutionGeometry.h"
@@ -9,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -420,7 +422,7 @@ void MoE::addRouting(metal::CommandGraph &graph, const MoeBuffers &buffers, cons
   if (lanes) requireBytes(buffers.laneRows, uint64_t{lanes} * sizeof(SplashLaneRows), "MoE lane rows");
   MoE::addRoutes(graph, buffers.input, weights.router, weights.sharedScalarGate, weights.selectionBias,
                  scratch.groupedInput, scratch.selectedExperts, scratch.routingWeights, rows, shape,
-                 plan.configuration().router);
+                 plan.configuration().router, weights.stream ? &weights.slotTable : nullptr);
   // The grouping writes the passes' grids too, of live tiles alone: threadgroups that return at once still cost time.
   // It puts a streamed block's absent experts last and copies the slot table into expertSlots.
   metal::BufferList grouping{scratch.selectedExperts, scratch.tileDescriptors, scratch.tileCount, scratch.groupedRoutes,
@@ -494,7 +496,8 @@ void MoE::addCombineConvolution(metal::CommandGraph &graph, const MoeCombine &co
 void MoE::addRoutes(metal::CommandGraph &graph, const metal::MetalBuffer &input, const QuantizedSegment &router,
                     const QuantizedSegment &sharedScalarGate, const metal::MetalBuffer &selectionBias,
                     const metal::MetalBuffer &scores, const metal::MetalBuffer &selected,
-                    const metal::MetalBuffer &routingWeights, uint32_t rows, MoeShape shape, FloatPlan routerPlan) {
+                    const metal::MetalBuffer &routingWeights, uint32_t rows, MoeShape shape, FloatPlan routerPlan,
+                    const metal::MetalBuffer *slotTable) {
   // The select kernel of this width reads the fp32 scores in rows of as many expert slots.
   const uint32_t width = shape.routerWidth();
   addGgufFloat(graph, input, router, scores, rows, width, 0, FloatOutput::Float32, routerPlan);
@@ -503,6 +506,19 @@ void MoE::addRoutes(metal::CommandGraph &graph, const metal::MetalBuffer &input,
   if (shape.selectionBias) {
     graph.add(select, {scores, selectionBias, selected, routingWeights}, MoeBiasedRouteParams{route, shape.routedScale},
               {rows, 1, 1}, {width, 1, 1});
+    return;
+  }
+  // Sparrow (cache-aware routing): with SPLASH_CACHE_DELTA=d (a logit, e.g. 0.3)
+  // decode selection ranks resident experts d higher; weights stay unbiased.
+  static const float cacheBias = [] {
+    if (const char *v = std::getenv("SPLASH_CACHE_DELTA")) return std::strtof(v, nullptr);
+    if (const char *v = std::getenv("SPLASH_CACHE_BIAS")) return std::strtof(v, nullptr) / 10.0f;
+    return 0.0f;
+  }();
+  if (cacheBias > 0.0f && slotTable && rows <= 32 && shape.sharedGate && select == "moe_route_select_f32") {
+    graph.add("moe_route_select_f32_cache",
+              {scores, input, sharedScalarGate.plane0, selected, routingWeights, *slotTable},
+              MoeCacheRouteParams{route, cacheBias}, {rows, 1, 1}, {width, 1, 1});
     return;
   }
   metal::BufferList bindings{scores};

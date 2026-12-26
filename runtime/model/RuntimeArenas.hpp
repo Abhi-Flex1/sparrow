@@ -1,4 +1,5 @@
 #pragma once
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 
 // Shared Qwen prefill and decode scratch: layouts and the arenas that own it.
 
@@ -34,7 +35,7 @@ inline constexpr uint32_t kDraftRows = ExecutionLimits::draftQueryRows;
 inline constexpr uint32_t kPrefillRows = ExecutionLimits::prefillTokenBudget;
 // The most chunks of kPrefillRows rows in one prefill command. A group reads a streamed layer once for all chunks,
 // but holds the carried tensors once per chunk, and new requests wait for the whole command.
-inline constexpr uint32_t kPrefillGroupChunks = 4;
+inline constexpr uint32_t kPrefillGroupChunks = 2;
 inline constexpr uint32_t kDraftCacheStride = ExecutionLimits::draftContextTokens;
 inline constexpr uint32_t kMaximumPageTableEntries = kv::pagesOf(kv::kMaximumPhysicalTokens);
 
@@ -605,6 +606,10 @@ enum class DecodeTensor : uint32_t {
   Locations,
   // Indexed by state lane: a penalized request's penalty words.
   PenaltyState,
+  // Sparrow (Stage B3): RoPE inverse frequencies live in DecodeArena so
+  // PrefillArena can be released during decode without breaking decode RoPE.
+  TargetInverseFrequencies,
+  DraftInverseFrequencies,
   Count,
 };
 
@@ -742,6 +747,17 @@ public:
     // Split projections return their counters to zero; they start there.
     if (linearScratch_.counters)
       std::memset(linearScratch_.counters.contents(), 0, linearScratch_.counters.sizeBytes());
+    // Sparrow (Stage B3): populate RoPE inverse frequency tables in DecodeArena.
+    if (geometry_.target.rotaryPairs) {
+      auto *target = static_cast<float *>(get(0, DecodeTensor::TargetInverseFrequencies).contents());
+      if (!target) throw std::logic_error("decode target RoPE frequencies are not CPU-visible");
+      rotaryInverseFrequencies(geometry_.target.rotaryTheta, geometry_.target.rotaryPairs,
+                               geometry_.target.ropeScaling, {target, geometry_.target.rotaryPairs});
+    }
+    auto *draft = static_cast<float *>(get(0, DecodeTensor::DraftInverseFrequencies).contents());
+    if (!draft) throw std::logic_error("decode draft RoPE frequencies are not CPU-visible");
+    rotaryInverseFrequencies(geometry_.draft.rotaryTheta, geometry_.draftRotaryPairs(), {},
+                             {draft, geometry_.draftRotaryPairs()});
   }
 
   [[nodiscard]] uint32_t lanes() const noexcept { return geometry_.target.lanes; }

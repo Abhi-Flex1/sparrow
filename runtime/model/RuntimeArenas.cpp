@@ -1,3 +1,4 @@
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 #include "model/RuntimeArenas.hpp"
 
 #include "metal/abi/DraftAttention.h"
@@ -293,6 +294,10 @@ decodeTensorBytes(const RuntimeGeometry &geometry,
         kv::attentionListStride(shape->selectedBlocks)));
   put(DecodeTensor::PenaltyState,
       bytesFor<uint32_t>(geometry.target.vocabularySize));
+  put(DecodeTensor::TargetInverseFrequencies,
+      bytesFor<float>(geometry.target.rotaryPairs));
+  put(DecodeTensor::DraftInverseFrequencies,
+      bytesFor<float>(geometry.draftRotaryPairs()));
   return result;
 }
 

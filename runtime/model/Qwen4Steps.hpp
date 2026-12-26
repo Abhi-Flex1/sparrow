@@ -1,4 +1,5 @@
 #pragma once
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 
 // What a Qwen4 step needs beyond any other Qwen target's: scratch, and inputs the CPU makes from the step's tokens.
 
@@ -90,7 +91,11 @@ public:
   [[nodiscard]] QwenTargetScratchBytes allocatedBytes() const noexcept;
   // Call writeConstants again after the buffers' memory was released and came back.
   [[nodiscard]] std::vector<metal::MetalBuffer> buffers() const;
+  [[nodiscard]] metal::MetalBuffer prefillBuffer() const noexcept { return prefill_; }
+  [[nodiscard]] metal::MetalBuffer decodeBuffer() const noexcept { return decode_; }
   void writeConstants() const;
+  void writePrefillConstants() const;
+  void writeDecodeConstants() const;
 
   // `transient` views the arena's memory for it; without one those tensors are empty. No row lies at `end` or past it.
   [[nodiscard]] Qwen4Scratch prefillScratch(uint32_t index, const metal::MetalBuffer &transient = {},

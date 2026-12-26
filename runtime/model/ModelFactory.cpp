@@ -1,3 +1,4 @@
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 #include "ModelFactory.hpp"
 #include "model/DraftCheckpoint.hpp"
 #include "model/ExpertStore.hpp"
@@ -61,7 +62,8 @@ TargetWeights loadTarget(metal::MetalBackend &backend, WeightImages &images, con
                              .floorShare = options.expertFloorShare,
                              .readers = options.readers,
                              .loanBytes = loanBytes,
-                             .fileCache = options.expertFileCache};
+                             .fileCache = options.expertFileCache,
+                             .decodeBorrowBytes = options.expertDecodeBorrowBytes};
   // Lent memory comes and goes in eighths: a claim takes little more than it needs.
   if (experts.lentBytes)
     experts.elasticChunkBytes = std::min(kExpertElasticChunkBytes, experts.lentBytes / 8);

@@ -1,3 +1,4 @@
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 #include "model/QwenTarget.hpp"
 
 #include "model/Flint.hpp"
@@ -102,6 +103,14 @@ QwenTargetScratchBytes QwenTarget::allocatedScratchBytes() const noexcept { retu
 std::vector<metal::MetalBuffer> QwenTarget::scratchBuffers() const { return {}; }
 
 void QwenTarget::writeScratchConstants() {}
+
+std::vector<metal::MetalBuffer> QwenTarget::prefillScratchBuffers() const { return {}; }
+
+std::vector<metal::MetalBuffer> QwenTarget::decodeScratchBuffers() const { return scratchBuffers(); }
+
+void QwenTarget::writePrefillScratchConstants() {}
+
+void QwenTarget::writeDecodeScratchConstants() { writeScratchConstants(); }
 
 const ops::Projection &QwenTarget::vocabularyProjection() const noexcept {
   return weightsBase_.logitsProjection;
