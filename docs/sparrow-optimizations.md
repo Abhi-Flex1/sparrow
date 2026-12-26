@@ -39,16 +39,19 @@ All engine changes are exported cleanly in [patches/sparrow-1.9.2.patch](../patc
 - `kCycleRows = 16`, `kAheadReaders = 8`, `kPrefillGroupChunks = 2`.
 - Decode read-ahead cap defaults to `1` (matching Splash 1.9.2's own single-layer decode read-ahead), which on 1.9.2 + 2,644 slots beats `cap=6` (`27.56` vs `25.28 tok/s`) while cutting SSD reads by **37%** (`17.6` vs `24.2 GB` per 2 runs).
 
-## 3. Baseline vs. Ablation Summary (16GB M3 Air, `96K` Context)
+## 3. Fair Head-to-Head & Ablation Summary (16GB M3 Air, `7424M / 96K`, `IQ2_XS` + DFlash2)
 
-### Official Stock Splash Baseline (Same 16GB M3 MacBook Air, `MLX 3-bit`)
+### Same-Session Head-to-Head: Official Stock Splash 1.9.2 vs. Sparrow 1.9.2
 
-| Engine / Budget | Context | Resident Experts | Prefill (tok/s) | Decode (tok/s) | Peak RAM | Notes |
-|---|---:|---:|---:|---:|---:|---|
-| Official Splash `1.8.0 / 1.8.2` (`8G`) | 16K / 32K | ~1,698 (16%) | 273–311 / 272–275 | **10.7–11.2** / **11.1** | 6.28–6.48 GB | ~88–114 GB total disk I/O per req |
-| Official Splash `1.8.2` (`9G`) | 16K / 32K | 2,478 (24%) | 299–313 / 268 | **13.1–13.8** / **13.9** | 7.40 GB | Unreliable startup w/ daily apps (37/101) |
+| Test Run | Engine / Config | Context | Decode Slots | Prefill (tok/s) | Decode r1 / r2 (tok/s) | Decode Mean | Hit Rate | SSD Read / Reply | Peak RAM |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `stock192-16k` | Official Splash 1.9.2 (unmodified) | 16K | 1,306 (12.8%) | 324.0 | 12.31 / 12.22 | **12.26** | 51.57% | 38.41 GB | 5.35–5.49 GB |
+| `sparrow192-16k-exact` | Sparrow 1.9.2 (`δ=0`, B2+B3, bit-exact) | 16K | 2,644 (25.8%) | 294.3 | 17.94 / 12.92 | **15.02** | 73.45% | 22.04 GB | 5.75–5.84 GB |
+| **`sparrow192-16k-d03`** | **Sparrow 1.9.2 (`δ=0.3`, B2+B3, default)** | **16K** | **2,644 (25.8%)** | 293.5 | **27.22 / 24.92** | **26.02** | **89.47%** | **9.23 GB** | **5.75–5.84 GB** |
+| `stock192-32k` | Official Splash 1.9.2 (unmodified) | 32K | 1,306 (12.8%) | 279.4 | 7.97 / 10.73 | **9.15** | 53.34% | 40.28 GB | 5.53–5.62 GB |
+| **`sparrow192-32k-d03`** | **Sparrow 1.9.2 (`δ=0.3`, B2+B3, default)** | **32K** | **2,644 (25.8%)** | 254.4 | **24.78 / 21.01** | **22.74** | **90.52%** | **8.75 GB** | **5.92–6.01 GB** |
 
-### Sparrow Ablation & Progression (`7424M / 96K`, `IQ2_XS` + DFlash2)
+### Component Ablations (`7424M / 96K`, `IQ2_XS` + DFlash2)
 
 | Test Run | Variant / Flags | Decode Slots | Prefill (tok/s) | Decode r1 / r2 (tok/s) | Decode Mean | Hit Rate | 2-Run SSD Read | Peak RAM |
 |---|---|---:|---:|---:|---:|---:|---:|---:|

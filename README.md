@@ -20,31 +20,31 @@ Most local 30B+ LLM setups expect a nearly empty 16GB Mac — forcing you to qui
 
 **Sparrow does not need all 16GB of your memory.** With a `7424M` memory budget and **96K context** enabled, Sparrow's actual measured peak RAM usage is only **5.75–6.02 GB**:
 
-- **~5.75–5.85 GB peak RAM** at 16K context → **27.5 tok/s** average decode (**29.5 tok/s** peak), **306–309 tok/s** prefill.
-- **~5.92–6.02 GB peak RAM** at 32K context → **21.6 tok/s** average decode, **261 tok/s** prefill.
-- **Only ~8.8 GB SSD read per 256-token reply** (~90% MoE expert cache hit rate).
+- **~5.75–5.84 GB peak RAM** at 16K context → **26.0–27.5 tok/s** average decode (up to **29.5 tok/s** peak; **2.1× faster** than stock Splash 1.9.2 under the exact same budget).
+- **~5.92–6.01 GB peak RAM** at 32K context → **22.7 tok/s** average decode (**24.8 tok/s** peak; **2.5× faster** than stock Splash 1.9.2).
+- **Only ~8.8–9.2 GB SSD read per 256-token reply** (~90% MoE expert cache hit rate, **−76% to −78% less SSD wear** than stock Splash 1.9.2's 38–40 GB/reply).
 
 Because Sparrow stays under ~6 GB peak footprint (and explicitly protects macOS headroom even under `warning` memory pressure and active swap), **it is genuinely practical for daily Mac use**: you can keep your browser tabs, editor/IDE, terminals, and messaging apps open while running a 35B MoE model locally at interactive speeds.
 
 ---
 
-## Benchmarks: Sparrow vs. Official Splash (16GB MacBook Air M3, Fanless, 10-core GPU)
+## Benchmarks: Sparrow 1.9.2 vs. Official Splash 1.9.2 (Same Model, Same Budget)
 
-All benchmarks below were measured on the same **16GB Apple M3 MacBook Air** (macOS 27.0.1, fanless, real desktop background load) running **`Qwen4-35B-A3B` + DFlash2 draft** at **96K context** (`--max-concurrent-requests 1 --language-only`):
+All runs below were measured back-to-back on the exact same **16GB Apple M3 MacBook Air** (macOS 27.0.1, fanless, ~10 GB active system swap with everyday apps open), running the exact same **`Qwen4-35B-A3B` (`AD-IQ2_XS` GGUF) + DFlash2 draft** under identical flags: `--max-memory 7424M --max-context 96K --max-concurrent-requests 1 --language-only` (256 output tokens, `temperature=0`, 2 runs each, 100% needle-in-a-haystack pass):
 
-| Engine & Configuration | Model | Budget | Context | Resident Experts | Prefill (tok/s) | Decode Mean (tok/s) | Decode Peak (tok/s) | Expert Hit Rate | Peak Engine RAM |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Official Splash 1.8.0 / 1.8.2 (stock)** | MLX 3-bit | `8G` | 16K | ~1,698 (16%) | 273–311 | **10.7–11.2** | 11.5 | ~32–63% | 6.28–6.42 GB |
-| **Official Splash 1.8.2 (stock)** *(fails ~63% starts w/ apps open)* | MLX 3-bit | `9G` | 16K | 2,478 (24%) | 299–313 | **13.1–13.8** | 15.1 | ~74% | 7.40 GB |
-| **Official Splash 1.8.0 / 1.8.2 (stock)** | MLX 3-bit | `8G` / `9G` | 32K | 16% / 24% | 268–275 | **11.1 / 13.9** | — | — | 6.48 GB (`8G`) |
-| Sparrow `1.9.0` + `cb4` *(before Stage B2/B3)* | `IQ2_XS` | `7424M` | 16K / 32K | 1,253 (12%) | 334–348 / 295–317 | **20.2 / 17.6** | 20.7 / 17.8 | 73.3% | 5.87 GB |
-| Sparrow `1.9.0` + B2+B3 (`cap=6`) | `IQ2_XS` | `7424M` | 16K | 2,638 (25.0%) | 275.6 | 21.73 | 23.17 | 90.23% | 5.85–5.93 GB |
-| Sparrow `1.9.2` (`swap=0`, B3 off) | `IQ2_XS` | `7424M` | 16K | 2,154 (21.0%) | 295.4 | 25.38 | 26.11 | 86.08% | 5.76–5.90 GB |
-| **Sparrow `1.9.2` (default, B2+B3, `δ=0.3`, `cap=1`)** | **`IQ2_XS`** | **`7424M`** | **16K** | **2,644 (25.8%)** | **305.7–308.6** | **27.49–27.56** | **29.53** | **89.6–90.3%** | **5.75–5.85 GB** |
-| **Sparrow `1.9.2` (default, B2+B3, `δ=0.3`, `cap=1`)** | **`IQ2_XS`** | **`7424M`** | **32K** | **2,644 (25.8%)** | **261.4** | **21.64** | **22.35** | **90.48%** | **5.92–6.02 GB** |
+| Engine & Configuration | Context | Resident Experts (Decode) | Prefill Mean (tok/s) | Decode Mean (tok/s) | Decode r1 / r2 (tok/s) | Expert Hit Rate | SSD Read / Reply | Peak RAM |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Official Splash 1.9.2 (unmodified)** | 16K | 1,306 (12.8%) | 324.0 | **12.26** | 12.31 / 12.22 | 51.57% | 38.41 GB | 5.35–5.49 GB |
+| **Sparrow 1.9.2 (`δ=0`, bit-exact routing)** | 16K | **2,644 (25.8%)** | 294.3 | **15.02** *(+22.5%)* | 17.94 / 12.92 | 73.45% | 22.04 GB *(−43%)* | 5.75–5.84 GB |
+| **Sparrow 1.9.2 (`δ=0.3`, default)** | **16K** | **2,644 (25.8%)** | 293.5 | **26.02** *(2.12×)* | **27.22 / 24.92** | **89.47%** | **9.23 GB** *(−76%)* | **5.75–5.84 GB** |
+| **Official Splash 1.9.2 (unmodified)** | 32K | 1,306 (12.8%) | 279.4 | **9.15** | 7.97 / 10.73 | 53.34% | 40.28 GB | 5.53–5.62 GB |
+| **Sparrow 1.9.2 (`δ=0.3`, default)** | **32K** | **2,644 (25.8%)** | 254.4 | **22.74** *(2.49×)* | **24.78 / 21.01** | **90.52%** | **8.75 GB** *(−78%)* | **5.92–6.01 GB** |
 
-> **Takeaway**: Compared to stock Splash `1.8.x` on the same 16GB M3 MacBook Air (**10.7–11.2 tok/s** at `8G`, or **13.1–13.8 tok/s** at an unstable `9G`), Sparrow `1.9.2` (`7424M`) delivers **~2.0×–2.5× faster decode** (**27.5 tok/s** mean, **29.5 tok/s** peak at 16K; **21.6 tok/s** at 32K) while consuming **0.5–1.6 GB less peak RAM** (**5.75–6.02 GB**) and cutting SSD reads per 256-token reply down to **8.8 GB** (vs. ~88–114 GB total disk I/O on stock Splash `8G`).
-> *(Note: Stock Splash rows above used `MLX 3-bit` weights measured earlier on the same Mac, while Sparrow rows use `IQ2_XS` GGUF + Splash 1.9.2 + Sparrow's Stage B2/B3/`cb4` optimizations; the `Sparrow 1.9.0` → `1.9.2 (swap=0)` → `1.9.2 (default)` rows show same-model `IQ2_XS` ablations.)*
+> **Summary of Fair Same-Model / Same-Budget Gains (`7424M / 96K / IQ2_XS`)**:
+> - **2.02× more resident decode experts** (`1,306 → 2,644` slots, `12.8% → 25.8%`) within the exact same `7424M` budget (peak RAM stays **5.75–6.01 GB**).
+> - **Bit-exact mode (`δ=0`)**: **+22.5% faster decode** (`12.26 → 15.02 tok/s`, first run `17.94`) and **−43% less SSD reading** (`38.4 → 22.0 GB/reply`) with **zero output difference**.
+> - **Default mode (`δ=0.3`)**: **2.12× faster decode at 16K** (`12.26 → 26.02 tok/s`; up to **27.56 mean / 29.53 peak** in quieter runs) and **2.49× faster decode at 32K** (`9.15 → 22.74 tok/s`), while cutting decode SSD reads by **−76% to −78%** (**~4.2×–4.6× less SSD wear**).
+> - **Trade-off**: Prefill is ~5–9% slower than unmodified Splash 1.9.2 due to our smaller prefill chunk grouping (`kPrefillGroupChunks=2`, trading slight prefill throughput for much larger resident expert cache).
 
 - **Bit-exactness verified**: With `SPLASH_CACHE_DELTA=0`, `temperature=0`, and `--verify-rows all`, `SPLASH_PREFILL_SWAP=1` vs `0` produces **100% character-identical** outputs across consecutive multi-turn prompts.
 - **Long-context needle retrieval**: 14/14 runs passed needle-in-a-haystack verification (`needle_ok=true`, zero memory audit anomalies).
@@ -165,7 +165,6 @@ All Sparrow `1.9.2` benchmarks above were measured with the exact models below:
 | **Target Model (Tested & Recommended)** | `Qwen4-35B-A3B` **`AD-IQ2_XS`** GGUF (2 shards: `...-00001-of-00002.gguf` & `...-00002-of-00002.gguf`) | [`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) | ~22.6 GiB | Fastest decode on 16GB Macs (`27.5 tok/s` @ 16K). Optional `mmproj-Qwen4-35B-A3B-BF16.gguf` (~861 MiB) for vision; use `--language-only` for text-only to maximize resident experts. |
 | **Speculative Draft Model (Required for top speed)** | `Qwen4-35B-A3B-DFlash2` | [`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) | ~754 MiB | Auto-selected when using `--model`, or download locally and pass via `--draft-model`. |
 | **Alternative GGUF (Official/Unsloth)** | `Qwen4-35B-A3B` GGUF (`IQ2_XS` / `UD-Q4_K_M`, etc.) | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) | varies | Standard non-abliterated GGUF quantizations; works directly with `--model unsloth/Qwen4-35B-A3B-GGUF:<VARIANT>`. |
-| **Baseline Reference Model** | `Qwen4-35B-A3B` MLX 3-bit (text-only) | [`mlx-community/Qwen4-35B-A3B-3bit-text`](https://huggingface.co/mlx-community/Qwen4-35B-A3B-3bit-text) | ~15 GiB | Used for the official Splash 1.8.x baseline rows above; also supported by Sparrow. |
 
 - **Tip**: Leave `--expert-file-cache` **off** on 16GB Macs — under active macOS swap, direct uncached reads (`F_NOCACHE`) outperformed OS page cache (`27.56` vs `22.99 tok/s`).
 
@@ -190,4 +189,4 @@ Sparrow is licensed under the **[Apache License 2.0](LICENSE)** (see [NOTICE](NO
 - **sushi (`--expert-cache-bias`)** — Inspired our **cache-aware MoE decode routing (`SPLASH_CACHE_DELTA` / `SPLASH_CACHE_PREDICT`)**, adding a small selection-time logit bonus for experts already resident in unified memory while keeping selected weights unbiased.
 - **[erfanzar/inferrax](https://github.com/erfanzar/inferrax)** — Informed our comparative auditing of hard expert-cache ceilings, SLRU vs. ARC cache eviction, DFlash2 adaptive verification width, and deferred speculative rollback.
 - **Strata** — Visual design inspiration for Sparrow's standalone bilingual Web Control & Chat Panel (`panel/`).
-- **Model & Quantization Ecosystem** — **Qwen Team** ([`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B)), **AtomicChat** ([`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF)), **Inco / RadixArk / z-lab** ([`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2)), **Unsloth**, and **mlx-community**.
+- **Model & Quantization Ecosystem** — **Qwen Team** ([`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B)), **AtomicChat** ([`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF)), **Inco / RadixArk / z-lab** ([`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2)), and **Unsloth**.

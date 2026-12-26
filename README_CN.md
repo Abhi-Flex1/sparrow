@@ -20,31 +20,31 @@
 
 **Sparrow 完全不需要把 16GB 内存全部占满。** 在 `--max-memory 7424M` 预算与 **96K 上下文** 配置下，Sparrow 的实测峰值内存占用仅 **5.75–6.02 GB**（不到整机 16GB 内存的 40%）：
 
-- **16K 上下文 · 峰值仅 5.75–5.85 GB 内存** → Decode 均速 **27.5 tok/s**（峰值 **29.5 tok/s**），Prefill **306–309 tok/s**。
-- **32K 上下文 · 峰值仅 5.92–6.02 GB 内存** → Decode 均速 **21.6 tok/s**，Prefill **261 tok/s**。
-- **每次 256-token 回复仅读盘约 8.8 GB**（Decode 专家内存命中率约 **90%**）。
+- **16K 上下文 · 峰值仅 5.75–5.84 GB 内存** → Decode 均速 **26.0–27.5 tok/s**（峰值达 **29.5 tok/s**，同预算下是官方原版 Splash 1.9.2 的 **2.1 倍**）。
+- **32K 上下文 · 峰值仅 5.92–6.01 GB 内存** → Decode 均速 **22.7 tok/s**（峰值 **24.8 tok/s**，是官方原版 Splash 1.9.2 的 **2.5 倍**）。
+- **每次 256-token 回复仅读盘约 8.8–9.2 GB**（专家命中率约 **90%**，比原版 Splash 1.9.2 的 38–40 GB/次 **减少 76%–78% SSD 读取**）。
 
 这在实际日常使用中**非常实用**：平时使用 Mac 时，浏览器标签页、编辑器/IDE、终端、聊天软件等往往已经占用大量内存（甚至系统已经进入 `warning` 内存压力和 swap 状态）。Sparrow 专门为这种真实桌面负载设计——为 macOS 与日常软件留出约 **10 GB** 空间的同时，依然能以 **22–29 tok/s** 的可观速度流畅运行 35B MoE 模型与 96K 长上下文。
 
 ---
 
-## 实测对比：Sparrow vs. 官方原版 Splash（16GB MacBook Air M3，无风扇，10 核 GPU）
+## 公平实测对比：Sparrow 1.9.2 vs. 官方原版 Splash 1.9.2（同模型、同预算）
 
-以下数据均在同一台 **16GB Apple M3 MacBook Air**（macOS 27.0.1，保留日常后台应用）上实测，模型为 **`Qwen4-35B-A3B` + DFlash2 草稿模型**，统一 **96K 上下文**（`--max-concurrent-requests 1 --language-only`）：
+以下数据均在同一台 **16GB Apple M3 MacBook Air**（macOS 27.0.1，无风扇，后台保持日常应用与 ~10 GB 系统 swap）上连续正面实测，**完全相同的 `Qwen4-35B-A3B`（`AD-IQ2_XS` GGUF）+ DFlash2 草稿模型**，**完全相同的参数**：`--max-memory 7424M --max-context 96K --max-concurrent-requests 1 --language-only`（固定输出 256 token，`temperature=0`，每组 2 轮，全部通过大海捞针检索）：
 
-| 引擎与配置 | 模型量化 | 预算 | 上下文 | 常驻专家槽位 | Prefill (tok/s) | Decode 均速 (tok/s) | Decode 峰值 (tok/s) | 专家命中率 | 引擎峰值内存 |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Splash 原版 1.8.0 / 1.8.2** | MLX 3-bit | `8G` | 16K | ~1,698 (16%) | 273–311 | **10.7–11.2** | 11.5 | ~32–63% | 6.28–6.42 GB |
-| **Splash 原版 1.8.2** *（日常开软件约 63% 启动失败）* | MLX 3-bit | `9G` | 16K | 2,478 (24%) | 299–313 | **13.1–13.8** | 15.1 | ~74% | 7.40 GB |
-| **Splash 原版 1.8.0 / 1.8.2** | MLX 3-bit | `8G` / `9G` | 32K | 16% / 24% | 268–275 | **11.1 / 13.9** | — | — | 6.48 GB (`8G`) |
-| Sparrow `1.9.0` + `cb4` *（阶段 B2/B3 前）* | `IQ2_XS` | `7424M` | 16K / 32K | 1,253 (12%) | 334–348 / 295–317 | **20.2 / 17.6** | 20.7 / 17.8 | 73.3% | 5.87 GB |
-| Sparrow `1.9.0` + B2+B3 (`cap=6`) | `IQ2_XS` | `7424M` | 16K | 2,638 (25.0%) | 275.6 | 21.73 | 23.17 | 90.23% | 5.85–5.93 GB |
-| Sparrow `1.9.2`（关闭 B3 `swap=0`） | `IQ2_XS` | `7424M` | 16K | 2,154 (21.0%) | 295.4 | 25.38 | 26.11 | 86.08% | 5.76–5.90 GB |
-| **Sparrow `1.9.2`（默认 B2+B3，`δ=0.3`，`cap=1`）** | **`IQ2_XS`** | **`7424M`** | **16K** | **2,644 (25.8%)** | **305.7–308.6** | **27.49–27.56** | **29.53** | **89.6–90.3%** | **5.75–5.85 GB** |
-| **Sparrow `1.9.2`（默认 B2+B3，`δ=0.3`，`cap=1`）** | **`IQ2_XS`** | **`7424M`** | **32K** | **2,644 (25.8%)** | **261.4** | **21.64** | **22.35** | **90.48%** | **5.92–6.02 GB** |
+| 引擎与配置 | 上下文 | Decode 常驻专家槽位 | Prefill 均速 (tok/s) | Decode 均速 (tok/s) | Decode 两轮 (r1 / r2) | 专家命中率 | 单次 256-tok 读盘 | 引擎峰值内存 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **官方原版 Splash 1.9.2（未改动）** | 16K | 1,306 (12.8%) | 324.0 | **12.26** | 12.31 / 12.22 | 51.57% | 38.41 GB | 5.35–5.49 GB |
+| **Sparrow 1.9.2（`δ=0` 精确路由）** | 16K | **2,644 (25.8%)** | 294.3 | **15.02** *（+22.5%）* | 17.94 / 12.92 | 73.45% | 22.04 GB *（−43%）* | 5.75–5.84 GB |
+| **Sparrow 1.9.2（`δ=0.3` 默认）** | **16K** | **2,644 (25.8%)** | 293.5 | **26.02** *（2.12×）* | **27.22 / 24.92** | **89.47%** | **9.23 GB** *（−76%）* | **5.75–5.84 GB** |
+| **官方原版 Splash 1.9.2（未改动）** | 32K | 1,306 (12.8%) | 279.4 | **9.15** | 7.97 / 10.73 | 53.34% | 40.28 GB | 5.53–5.62 GB |
+| **Sparrow 1.9.2（`δ=0.3` 默认）** | **32K** | **2,644 (25.8%)** | 254.4 | **22.74** *（2.49×）* | **24.78 / 21.01** | **90.52%** | **8.75 GB** *（−78%）* | **5.92–6.01 GB** |
 
-> **核心对比结论**：同台 16GB M3 MacBook Air 上，官方原版 Splash `1.8.x` 在 `8G` 预算下 decode 仅 **10.7–11.2 tok/s**（即使拉到日常极易启动失败的 `9G` 预算也仅 **13.1–13.8 tok/s**，峰值内存达 7.4 GB）；而 **Sparrow `1.9.2`（仅 `7424M` 预算）**将 decode 提升至 **27.5 tok/s（峰值 29.5 tok/s，32K 达 21.6 tok/s）**——速度达到原版的 **2.0×–2.5×**，同时峰值内存还**少用 0.5–1.6 GB（仅 5.75–6.02 GB）**，单次 256-token 回复仅读盘 **8.8 GB**。
-> *（注：原版 Splash 基线测于同机 `MLX 3-bit` 权重，Sparrow 推荐配置结合了 `IQ2_XS` GGUF + Splash 1.9.2 + Sparrow 阶段 B2/B3/`cb4` 优化；表格后四行为同模型 `IQ2_XS` 下的逐项消融对比。）*
+> **同模型同预算（`7424M / 96K / IQ2_XS`）核心结论**：
+> - **常驻专家槽位翻倍（2.02×）**：同为 `7424M` 预算，Sparrow 将 decode 常驻专家槽从原版 `1,306 (12.8%)` 提升至 **`2,644 (25.8%)`**，实际峰值内存仍控制在 **5.75–6.01 GB**（远低于 16GB 整机内存）。
+> - **精确路由模式（`δ=0`，与原版输出逐字一致）**：仅靠 B2+B3 内存优化即可带来 **+22.5% Decode 提速**（`12.26 → 15.02 tok/s`，首轮 `17.94`）并 **减少 43% SSD 读取**（`38.4 → 22.0 GB/次`）。
+> - **默认缓存优先模式（`δ=0.3`）**：**16K Decode 提速 2.12×**（`12.26 → 26.02 tok/s`，较安静环境均值可达 **27.56 / 峰值 29.53 tok/s**），**32K Decode 提速 2.49×**（`9.15 → 22.74 tok/s`），同时单次 SSD 读盘量暴降 **76%–78%**（从 38–40 GB 降至仅 **8.8–9.2 GB**，大幅减轻 SSD 损耗）。
+> - **权衡说明**：由于 Sparrow 缩小了 prefill 分块暂存区（`kPrefillGroupChunks=2`）以腾出更多常驻专家内存，Prefill 速度比原版略慢约 5%–9%。
 
 - **逐字符精确性验证通过**：在 `SPLASH_CACHE_DELTA=0`、`temperature=0`、`--verify-rows all` 条件下连续两轮测试，开启与关闭 `SPLASH_PREFILL_SWAP` 的输出 **100% 逐字符一致**。
 - **长文检索稳定性**：全部 14/14 轮测试通过大海捞针检索验证（`needle_ok=true`，零内存审计异常）。
@@ -159,7 +159,6 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
 | **主模型（实测推荐）** | `Qwen4-35B-A3B` **`AD-IQ2_XS`** GGUF（需下载同一行的 2 个分片：`00001-of-00002.gguf` 与 `00002-of-00002.gguf`） | [`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) | 约 22.6 GiB | 16GB Mac 上速度最优（16K Decode **27.5 tok/s**）。如需看图可额外下载同仓库的 `mmproj-Qwen4-35B-A3B-BF16.gguf`（约 861 MiB）；日常纯文本建议加 `--language-only` 以多留专家缓存。 |
 | **推测解码草稿模型（提速必备）** | `Qwen4-35B-A3B-DFlash2` | [`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) | 约 754 MiB | 使用 `--model` 启动时引擎会自动拉取；也可下载到本地目录后通过 `--draft-model` 指定离线运行。 |
 | **备选标准 GGUF** | `Qwen4-35B-A3B` GGUF（如 `IQ2_XS`、`UD-Q4_K_M` 等） | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) | 视量化而定 | 标准版量化权重，可直接用 `--model unsloth/Qwen4-35B-A3B-GGUF:<VARIANT>` 加载。 |
-| **原版基线对照模型** | `Qwen4-35B-A3B` MLX 3-bit（纯文本） | [`mlx-community/Qwen4-35B-A3B-3bit-text`](https://huggingface.co/mlx-community/Qwen4-35B-A3B-3bit-text) | 约 15 GiB | 上表官方原版 Splash 1.8.x 对照测试所用权重，Sparrow 同样原生支持。 |
 
 - **16GB 使用建议**：保持 `--expert-file-cache` **关闭**——在 16GB Mac 存在系统 swap 时，关闭系统页缓存走直接读盘（`F_NOCACHE`）明显更快（实测 `27.56` vs `22.99 tok/s`）。
 
@@ -181,4 +180,4 @@ Sparrow 完整保留 `incoai/splash` 的 Git 历史，并将所有引擎改动�
 - **sushi（`--expert-cache-bias`）** — 启发了 **缓存优先 MoE 路由（`SPLASH_CACHE_DELTA` / `SPLASH_CACHE_PREDICT`）**，在 decode 选 Top-8 专家时略微偏向已常驻内存的专家，同时保持选中专家权重完全无偏。
 - **[erfanzar/inferrax](https://github.com/erfanzar/inferrax)** — 为专家缓存硬顶、SLRU 与 ARC 淘汰对比、DFlash2 自适应验证深度以及延迟回滚机制的源码核对提供了重要参考。
 - **Strata** — 为 Sparrow 独立双语 Web 控制与监控面板（`panel/`）提供了界面视觉布局灵感。
-- **模型与量化社区** — 感谢 **Qwen 团队**（[`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B)）、**AtomicChat**（[`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF)）、**Inco / RadixArk / z-lab**（[`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2)）、**Unsloth** 与 **mlx-community**。
+- **模型与量化社区** — 感谢 **Qwen 团队**（[`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B)）、**AtomicChat**（[`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF)）、**Inco / RadixArk / z-lab**（[`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2)）与 **Unsloth**。
