@@ -39,6 +39,19 @@ All engine changes are exported cleanly in [patches/sparrow-1.9.2.patch](../patc
 - `kCycleRows = 16`, `kAheadReaders = 8`, `kPrefillGroupChunks = 2`.
 - Decode read-ahead cap defaults to `1` (matching Splash 1.9.2's own single-layer decode read-ahead), which on 1.9.2 + 2,644 slots beats `cap=6` (`27.56` vs `25.28 tok/s`) while cutting SSD reads by **37%** (`17.6` vs `24.2 GB` per 2 runs).
 
+### E. H1 — Lossless Thin-KV NVMe Spilling (`SPLASH_THIN_KV=1` default for `>32K`, inspired by `ashhart/HKV`)
+- Files: `Model.hpp`, `ModelDescriptor.mm`, `KvBlockCache.cpp`, `StreamedMemoryPlan.cpp`, `NativeArguments.cpp`.
+- Deduplicates `KvBlockCache` miss keys across speculative verify rows before checking slot capacity, compacts `SparseKvShape::cacheRows` from `24` rows (`487 MiB`) → `6` rows (`162 MiB`), trims resident KV allowance to `4K` + `512`-token hot window, and stacks cleanly with Stage B3 (`expertLentBytes=0`, `expertFloorShare=1.0`).
+- **Measured gain at `7424M` (`IQ2_XS`, `δ=0.3`, 100% bit-exact lossless at `δ=0, temp=0, --verify-rows all`)**:
+  - 96K decode expert slots: `2,644 (25.8%) → 3,397 (33.2%)` (+753 slots)
+  - 16K decode mean: `26.02 → 28.20 tok/s` (`28.57 / 27.83`, **2.30×** stock Splash 1.9.2), expert SSD read `9.23 → 6.56 GB/reply` (−29%)
+  - 32K decode mean: `22.74 → 24.40 tok/s` (`26.76 / 22.43`, **2.67×** stock Splash 1.9.2), expert SSD read `8.75 → 6.15 GB/reply` (−30%)
+  - 256K context unlocked: **`3,158 (30.8%)`** slots, **`27.90 tok/s`**, **`6.41–6.42 GB`** peak RAM
+  - Spilled KV block cache hit rate: **93.1%–95.6%** (`157–265 MB/reply`, zero lossy `refresh_interval` needed).
+
+### F. H2 — Persistent Cold Sessions (`--persistent-cache`)
+- Tested across full process kill & restart on 16K prompt: cold TTFT `48.81 s` (216 MiB on disk) → resumed after full restart **`1.01 s` TTFT (48.3× faster, 99.8% prefix hit from disk)**. Enabled by default in Sparrow Web Panel.
+
 ## 3. Fair Head-to-Head & Ablation Summary (16GB M3 Air, `7424M / 96K`, `IQ2_XS` + DFlash2)
 
 ### Same-Session Head-to-Head: Official Stock Splash 1.9.2 vs. Sparrow 1.9.2
@@ -85,6 +98,7 @@ All engine changes are exported cleanly in [patches/sparrow-1.9.2.patch](../patc
 ## 4. Open-Source Attribution & Inspiration
 
 - **Core engine**: [incoai/splash](https://github.com/incoai/splash) (Apache-2.0)
+- **H1 (`SPLASH_THIN_KV`) thin-KV NVMe spilling & H2 persistent cold sessions**: Inspired by [ashhart/HKV (HorizonKV)](https://github.com/ashhart/HKV) (MIT)
 - **Stage B3 (`SPLASH_PREFILL_SWAP`) & decode prefetch / per-layer miss analysis**: Inspired by [IPADS-SAI/Mobiinfer-Android](https://github.com/IPADS-SAI/Mobiinfer-Android) ([PR #92](https://github.com/IPADS-SAI/Mobiinfer-Android/pull/92))
 - **Stage B2 memory reservation audit & bit-exactness discipline**: Inspired by [Layr-Labs/mlxfast-qwen4-35b-a3b-engine](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine) (Yukon Qwen4-35B-A3B benchmark community)
 - **Cache-aware MoE decode routing (`SPLASH_CACHE_DELTA`)**: Inspired by `sushi` (`--expert-cache-bias`)

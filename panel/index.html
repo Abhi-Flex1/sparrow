@@ -338,6 +338,10 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
         <div class="ctl"><div class="segs" id="deltaSeg" style="width:150px;flex:none"><button type="button" data-v="0">0</button><button type="button" data-v="0.3">0.3</button><button type="button" data-v="0.5">0.5</button></div><input class="input" name="cache_delta" id="cDelta" type="number" min="0" max="1" step="0.05" inputmode="decimal"></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_swap">Prefill↔Decode memory swap (Stage B3): loans idle prefill scratch to decode expert cache with zero extra peak RAM</span><br><code>SPLASH_PREFILL_SWAP</code></div>
         <div class="ctl"><select class="input" name="prefill_swap" id="cSwap"><option value="1" data-t="opt_on_rec">On (recommended)</option><option value="0" data-t="opt_off">Off</option></select></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_thin_kv">Lossless thin-KV NVMe spill (H1): spills cold KV (>32K) to NVMe, freeing ~750 MiB for more resident experts and unlocking 256K context</span><br><code>SPLASH_THIN_KV</code></div>
+        <div class="ctl"><select class="input" name="thin_kv" id="cThinKv"><option value="1" data-t="opt_on_rec">On (recommended)</option><option value="0" data-t="opt_off">Off</option></select></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_pcache">Persistent cold sessions (H2): keep SSD prefix & KV cache across restarts for ~1s long-context resume</span><br><code>--persistent-cache</code></div>
+        <div class="ctl"><select class="input" name="persistent_cache" id="cPcache"><option value="1" data-t="opt_on_rec">On (recommended)</option><option value="0" data-t="opt_off">Off</option></select></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_mem">Memory budget: Auto sizes to macOS reclaimable headroom and steps down by 256 MiB if refused</span><br><code>--max-memory</code><div class="hint" id="autoHint" style="margin-top:4px"></div></div>
         <div class="ctl"><div class="segs" id="memSeg" style="width:150px;flex:none"><button type="button" data-v="auto" data-t="mem_auto">Auto</button><button type="button" data-v="manual" data-t="mem_manual">Manual</button></div><input class="input" name="manual_memory" id="cManual" placeholder="7424M"></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_ctx">Context length (96K fits comfortably in 7.4G budget with ~5.8–6.0 GB peak RAM)</span><br><code>--max-context</code></div>
@@ -435,6 +439,8 @@ const I18N = {
     delta_p1: "Each token routes 8 of 256 experts per layer. On a 16GB Mac, ~25.8% of experts stay resident in unified memory and the rest stream from SSD.",
     delta_p2: "δ adds a small logit bonus only during top-8 selection for resident experts; selected weights remain unbiased. At δ=0.3 on 16GB M3, decode hits ~90% cache and ~27.5 tok/s while preserving quality.",
     cfg_swap: "Prefill↔Decode memory swap (Stage B3): loans idle prefill scratch to decode expert cache with zero extra peak RAM",
+    cfg_thin_kv: "Lossless thin-KV NVMe spill (H1): spills cold KV (>32K) to NVMe, freeing ~750 MiB for more resident experts and unlocking 256K context",
+    cfg_pcache: "Persistent cold sessions (H2): keep SSD prefix & KV cache across restarts for ~1s long-context resume",
     opt_on_rec: "On (recommended)", opt_off: "Off",
     cfg_mem: "Memory budget: Auto sizes to macOS reclaimable headroom and steps down by 256 MiB if refused",
     mem_auto: "Auto", mem_manual: "Manual",
@@ -522,6 +528,8 @@ const I18N = {
     delta_p1: "每生成一个 token，每层要从 256 个专家中挑 8 个。16GB Mac 上约 25.8% 的专家常驻内存，其余从 SSD 流式读取。",
     delta_p2: "δ 仅在选 Top-8 时给常驻专家加小幅 logit 偏置，选中后权重仍按原分数计算。16GB M3 上 δ=0.3 时命中率约 90%、速度达 ~27.5 tok/s 且质量保持良好。",
     cfg_swap: "Prefill↔Decode 内存复用（阶段 B3）：decode 时将闲置 prefill 暂存区 1:1 借给专家缓存，零额外峰值内存",
+    cfg_thin_kv: "无损超薄 KV 落盘（H1）：>32K 时冷 KV 落盘 NVMe，再抠出 ~750 MiB 给常驻专家，并解锁 256K 上下文",
+    cfg_pcache: "持久化冷会话（H2）：重启或卸载引擎后保留 SSD 前缀与 KV 缓存，下次约 1 秒秒级续聊长文档",
     opt_on_rec: "开启（推荐）", opt_off: "关闭",
     cfg_mem: "内存预算：自动模式按 macOS 当前可腾出内存计算，若被拒则按 256 MiB 阶梯下调",
     mem_auto: "自动", mem_manual: "手动",
@@ -911,6 +919,8 @@ function fillCfg() {
   $("cModel").value = s.model || ""; $("cModelDir").value = s.model_dir || ""; $("cDraft").value = s.draft_model || "";
   $("cDelta").value = s.cache_delta ?? 0.3; $("cDelta").max = S.delta_max || 1;
   $("cSwap").value = s.prefill_swap === false ? "0" : "1";
+  $("cThinKv").value = s.thin_kv === false ? "0" : "1";
+  $("cPcache").value = s.persistent_cache === false ? "0" : "1";
   $("cVision").value = s.vision ? "1" : "0"; $("cMmproj").value = s.mmproj || "";
   $("cContext").value = s.context; $("cPort").value = s.port; $("cManual").value = s.manual_memory;
   $("cEffort").value = s.default_effort || ""; $("cBudget").value = s.thinking_budget || ""; $("cIdle").value = s.idle_release || "";
@@ -923,6 +933,8 @@ function cfgBody() {
     mmproj: $("cMmproj").value.trim(), vision: $("cVision").value === "1",
     cache_delta: $("cDelta").value.trim() === "" ? 0 : Number($("cDelta").value),
     prefill_swap: $("cSwap").value === "1",
+    thin_kv: $("cThinKv").value === "1",
+    persistent_cache: $("cPcache").value === "1",
     memory: memMode, manual_memory: $("cManual").value.trim(),
     context: $("cContext").value.trim().toUpperCase(), port: Number($("cPort").value),
     default_effort: $("cEffort").value, thinking_budget: $("cBudget").value.trim(), idle_release: $("cIdle").value.trim(),

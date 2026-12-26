@@ -1,3 +1,4 @@
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 #pragma once
 
 #include "metal/abi/ExecutionGeometry.h"
@@ -439,13 +440,16 @@ struct SparseKvShape final {
   uint32_t selectedBlocks = 0;
   uint32_t verifyRows = 0;
   uint32_t denseHistoryTokens = 0;
+  uint32_t cacheRows = 0;  // Sparrow (H1, inspired by HorizonKV): compact hot-block floor rows
 
   // Rows' worth of spare slots, so that the lanes' selections do not evict each other's blocks.
   static constexpr uint32_t kSpareRows = 8;
   // Slots a layer of the hot block cache; with fewer free, a lane's resolve throws.
   [[nodiscard]] constexpr uint64_t laneSlots() const noexcept { return uint64_t{verifyRows} * selectedBlocks; }
   [[nodiscard]] constexpr uint64_t requiredSlots(uint32_t lanes) const noexcept {
-    return lanes ? uint64_t{lanes} * laneSlots() + uint64_t{kSpareRows} * selectedBlocks : 0;
+    if (!lanes) return 0;
+    if (cacheRows) return uint64_t{lanes} * cacheRows * selectedBlocks;
+    return uint64_t{lanes} * laneSlots() + uint64_t{kSpareRows} * selectedBlocks;
   }
   bool operator==(const SparseKvShape &) const = default;
 };

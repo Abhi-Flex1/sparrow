@@ -1,3 +1,4 @@
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 #include "model/KvBlockCache.hpp"
 
 #include "AwakeClock.hpp"
@@ -231,8 +232,17 @@ void KvBlockCache::Impl::resolve(uint32_t layer, const Resolve &resolve, KvReadS
       }
     }
   }
-  // The floors hold every lane's laneSlots.
-  if (misses.size() > slots.size() - pinned)
+  // Sparrow (H1): deduplicate miss keys across verify rows before checking free
+  // slot capacity — adjacent speculative rows share most top-512 selected blocks.
+  size_t uniqueMisses = 0;
+  if (!misses.empty()) {
+    std::vector<uint64_t> uniqueKeys;
+    uniqueKeys.reserve(misses.size());
+    for (const Miss &miss : misses) uniqueKeys.push_back(miss.key);
+    std::ranges::sort(uniqueKeys);
+    uniqueMisses = static_cast<size_t>(std::ranges::unique(uniqueKeys).begin() - uniqueKeys.begin());
+  }
+  if (uniqueMisses > slots.size() - pinned)
     throw std::logic_error("a resolve misses more blocks than the hot block cache has slots it does not use");
   reads.clear();
   const uint64_t ghostHits = slots.ghostHits();

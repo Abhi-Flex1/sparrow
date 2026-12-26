@@ -27,7 +27,7 @@ sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 import memory  # noqa: E402
 
-SPARROW_VERSION = "1.9.2-sparrow.1"
+SPARROW_VERSION = "1.9.2-sparrow.2"
 RELEASE_FILE = ROOT / "release.json"
 if RELEASE_FILE.is_file():
     try:
@@ -41,7 +41,7 @@ DEFAULT_MODEL_DIR = os.environ.get("SPARROW_MODEL_DIR", "")
 DEFAULT_DRAFT_MODEL = os.environ.get("SPARROW_DRAFT_MODEL", "")
 DEFAULT_MMPROJ = os.environ.get("SPARROW_MMPROJ", "")
 
-CONTEXTS = ["16K", "32K", "64K", "96K", "128K"]
+CONTEXTS = ["16K", "32K", "64K", "96K", "128K", "256K"]
 SETTINGS = HERE / "settings.json"
 DEFAULTS = {
     "model": DEFAULT_MODEL,
@@ -57,6 +57,8 @@ DEFAULTS = {
     "idle_release": "",
     "cache_delta": 0.3,
     "prefill_swap": True,
+    "thin_kv": True,
+    "persistent_cache": True,
     "ahead_cap": 1,
     "vision": False,
 }
@@ -261,13 +263,15 @@ def budgets(cfg):
 def sparrow_env(cfg):
     env = {
         k: v for k, v in os.environ.items()
-        if not k.startswith("SPLASH_CACHE_") and k not in ("SPLASH_AHEAD_CAP", "SPLASH_PREFILL_SWAP")
+        if not k.startswith("SPLASH_CACHE_")
+        and k not in ("SPLASH_AHEAD_CAP", "SPLASH_PREFILL_SWAP", "SPLASH_THIN_KV")
     }
     delta = float(cfg.get("cache_delta") or 0)
     if delta > 0:
         env["SPLASH_CACHE_DELTA"] = f"{delta:g}"
         env["SPLASH_CACHE_PREDICT"] = "1"
     env["SPLASH_PREFILL_SWAP"] = "1" if cfg.get("prefill_swap", True) else "0"
+    env["SPLASH_THIN_KV"] = "1" if cfg.get("thin_kv", True) else "0"
     cap = cfg.get("ahead_cap", 1)
     if cap not in ("", None):
         env["SPLASH_AHEAD_CAP"] = str(int(cap))
@@ -314,6 +318,8 @@ def load_worker(cfg):
             "--max-concurrent-requests", "1",
             "--max-context", cfg["context"],
         ]
+        if cfg.get("persistent_cache", True):
+            cmd += ["--persistent-cache"]
         if cfg.get("default_effort"):
             cmd += ["--default-reasoning-effort", cfg["default_effort"]]
         if cfg.get("thinking_budget"):
@@ -325,6 +331,7 @@ def load_worker(cfg):
         add_log(
             f"== panel: starting Sparrow {SPARROW_VERSION} "
             f"delta={env.get('SPLASH_CACHE_DELTA', '0')} swap={env['SPLASH_PREFILL_SWAP']} "
+            f"thin_kv={env['SPLASH_THIN_KV']} persistent={int(bool(cfg.get('persistent_cache', True)))} "
             f"cap={env.get('SPLASH_AHEAD_CAP', '1')} --max-memory {budget} --max-context {cfg['context']} "
             f"--port {cfg['port']} (reclaimable {host['reclaimable_mib']} MiB)"
         )
@@ -633,6 +640,8 @@ class Handler(BaseHTTPRequestHandler):
             except (TypeError, ValueError):
                 return self.send(400, {"ok": False, "message": "Decode ahead cap must be an integer between 0 and 8."})
             cfg["prefill_swap"] = bool(cfg.get("prefill_swap", True))
+            cfg["thin_kv"] = bool(cfg.get("thin_kv", True))
+            cfg["persistent_cache"] = bool(cfg.get("persistent_cache", True))
             cfg["vision"] = bool(cfg.get("vision"))
             try:
                 cfg["port"] = int(cfg["port"])

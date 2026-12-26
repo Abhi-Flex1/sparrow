@@ -1,5 +1,28 @@
+diff --git a/runtime/engine/NativeArguments.cpp b/runtime/engine/NativeArguments.cpp
+index 080010f..a27b828 100644
+--- a/runtime/engine/NativeArguments.cpp
++++ b/runtime/engine/NativeArguments.cpp
+@@ -1,3 +1,4 @@
++// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
+ #include "engine/NativeArguments.hpp"
+ #include "Supervision.hpp"
+ 
+@@ -229,6 +230,13 @@ NativeArguments parseNativeArguments(int argc, const char *const *argv) {
+   resources.modelRoot = requireModelRoot(argv[2]);
+   model::ModelDescriptor inspected = inspectModel(resources.modelRoot, loopAdapter);
+   result.maxContext = parseLimit<uint32_t>("MAX_CONTEXT", argv[3]);
++  // Sparrow (H1): enable lossless thin-KV NVMe spilling by default for contexts > 32K
++  // when SSD cache is enabled (override via SPLASH_THIN_KV=0|1).
++  if (resources.cacheDisk.automatic || resources.cacheDisk.bytes) {
++    const char *thin = std::getenv("SPLASH_THIN_KV");
++    const bool enableThin = (thin && thin[0]) ? (thin[0] != '0') : (result.maxContext == 0 || result.maxContext > 32'768);
++    if (enableThin) resources.kvSpillAlways = true;
++  }
+   try {
+     resources.model = model::servedFor(std::move(inspected), result.maxContext);
+   } catch (const std::invalid_argument &error) {
 diff --git a/runtime/engine/RuntimeResources.mm b/runtime/engine/RuntimeResources.mm
-index ec9e1e9f..3b759e51 100644
+index ec9e1e9..3b759e5 100644
 --- a/runtime/engine/RuntimeResources.mm
 +++ b/runtime/engine/RuntimeResources.mm
 @@ -1,3 +1,4 @@
@@ -42,7 +65,7 @@ index ec9e1e9f..3b759e51 100644
                                 .readers = readers,
                                 .weights = config.weights,
 diff --git a/runtime/engine/StreamedMemoryPlan.cpp b/runtime/engine/StreamedMemoryPlan.cpp
-index 885f4eac..d195c51e 100644
+index 885f4ea..081d33f 100644
 --- a/runtime/engine/StreamedMemoryPlan.cpp
 +++ b/runtime/engine/StreamedMemoryPlan.cpp
 @@ -1,3 +1,4 @@
@@ -50,17 +73,59 @@ index 885f4eac..d195c51e 100644
  #include "engine/StreamedMemoryPlan.hpp"
  #include "Checked.hpp"
  #include "metal/abi/PagedAttention.h"
-@@ -154,7 +155,20 @@ StreamedMemoryResult planParts(const StreamedMemoryInputs &in, const Part &exper
+@@ -6,6 +7,7 @@
+ 
+ #include <algorithm>
+ #include <cstdint>
++#include <cstdlib>
+ #include <optional>
+ #include <string>
+ #include <string_view>
+@@ -18,6 +20,23 @@ constexpr uint64_t kResidentAllowanceTokens = 65'536;
+ // The pages before its open page that a Spill request keeps Full, since a decode reads its latest blocks most.
+ constexpr uint32_t kSpillWindowPages = 64;
+ 
++// Sparrow (H1, inspired by HorizonKV): default ON for contexts > 32K (override via SPLASH_THIN_KV=0|1).
++bool thinKvActive(uint64_t requestedContextTokens) noexcept {
++  if (const char *v = std::getenv("SPLASH_THIN_KV"); v && v[0]) {
++    if (v[0] == '0') return false;
++    if (v[0] == '1') return true;
++  }
++  return requestedContextTokens == 0 || requestedContextTokens > 32'768;
++}
++
++uint64_t thinKvResidentTokens() noexcept {
++  if (const char *v = std::getenv("SPLASH_THIN_KV_RESIDENT"); v && v[0]) {
++    const long parsed = std::strtol(v, nullptr, 10);
++    if (parsed >= 2048 && parsed <= 65536) return static_cast<uint64_t>(parsed);
++  }
++  return 4'096;
++}
++
+ // Every context holds its speculative rows too.
+ uint64_t kvTokens(uint64_t tokens) noexcept { return tokens + model::ExecutionLimits::speculativeScratchTokens; }
+ 
+@@ -92,7 +111,7 @@ KvSpillPlan planSpill(const StreamedMemoryInputs &in, uint64_t floors) {
+       .geometry = {.fullPageBytes = layout.bytesPerModelPage(),
+                    .indexPageBytes = layout.indexBytesPerModelPage(),
+                    .densePages = static_cast<uint32_t>(kv::pagesOf(shape.denseHistoryTokens)),
+-                   .windowPages = kSpillWindowPages,
++                   .windowPages = thinKvActive(in.requestedContextTokens) ? 16u : kSpillWindowPages,
+                    .groupPages = in.groupPages},
+       .hotFloorBytes = extentsBytes(layout, shape.requiredSlots(1) >> SPLASH_ATTENTION_LOCATION_BLOCK_BITS,
+                                     layout.kvBytesPerModelPage()),
+@@ -154,7 +173,21 @@ StreamedMemoryResult planParts(const StreamedMemoryInputs &in, const Part &exper
    // A plan that spills has arenas of its own, at least as large.
    uint64_t spillFloors = 0;
    if (!checkedAdd(floors, saturatingSubtract(spillArenaBytes, arenaBytes), spillFloors)) return overflow();
 -  StreamedMemoryPlan plan{.spill = planSpill(in, spillFloors)};
-+  // Sparrow (Stage B2): when --max-context asks for a bounded context that
-+  // already fits completely in resident KV beside the non-spill floors (and no
-+  // explicit --sparse-kv-memory was requested), skip planSpill() so the unused
-+  // kv_spill / hot_kv floor (~683 MiB) goes to expert cache instead.
++  // Sparrow (Stage B2 / H1): when thin-KV spill is disabled and --max-context
++  // fits completely in resident KV, skip planSpill() so unused kv_spill floor
++  // goes to expert cache. When thin-KV spill is active (>32K by default), keep
++  // planSpill() enabled so cold KV spills to NVMe and reclaims ~750+ MiB for experts.
++  const bool useThinKv = thinKvActive(in.requestedContextTokens);
 +  bool skipSpill = false;
-+  if (in.requestedContextTokens > 0 && !in.hotCacheBytes) {
++  if (!useThinKv && in.requestedContextTokens > 0 && !in.hotCacheBytes) {
 +    const uint32_t floorBlocks = kvWindowFloorBlocks(layout, in.groupPages);
 +    const uint64_t pages = kvBlockPages(layout, kv::pagesOf(kvTokens(in.requestedContextTokens)), floorBlocks);
 +    uint64_t budget = pages;
@@ -72,19 +137,34 @@ index 885f4eac..d195c51e 100644
    KvSpillPlan &spill = plan.spill;
    if (spill.enabled) floors = spillFloors;
    if (!checkedAdd(floors, spill.floorBytes, floors)) return overflow();
-@@ -281,7 +295,9 @@ StreamedMemoryResult planParts(const StreamedMemoryInputs &in, const Part &exper
+@@ -216,7 +249,8 @@ StreamedMemoryResult planParts(const StreamedMemoryInputs &in, const Part &exper
+   int64_t rest = static_cast<int64_t>(in.hardBudgetBytes - floors);
+   // In pages: all of the requested context, or for a spill-capable target the resident allowance.
+   const auto allowancePages = [&](bool streaming) {
+-    const uint64_t cap = std::min<uint64_t>(in.windowTokens, kResidentAllowanceTokens);
++    const uint64_t residentCap = (spill.enabled && useThinKv) ? thinKvResidentTokens() : kResidentAllowanceTokens;
++    const uint64_t cap = std::min<uint64_t>(in.windowTokens, residentCap);
+     const uint64_t requested = in.requestedContextTokens;
+     const uint64_t tokens = !requested ? cap : spill.enabled ? std::min(cap, requested) : requested;
+     const uint32_t floorBlocks = kvWindowFloorBlocks(layout, streaming ? in.groupPages : 0);
+@@ -277,11 +311,13 @@ StreamedMemoryResult planParts(const StreamedMemoryInputs &in, const Part &exper
+     plan.cachedStatesBytes = in.cachedStateBytes;
+   }
+   if (experts.automatic && plan.expertBytes) {
+-    if (spill.enabled)
++    if (spill.enabled && !useThinKv)
        plan.expertLentBytes = std::min(spill.floorBytes - spill.heldBytes(),
                                        saturatingSubtract(in.experts.storeBytes, plan.expertBytes));
      else
 -      plan.expertFloorShare = kExpertFloorShare;
-+      // Sparrow (Stage B2): keep 100% of planned expert slots in the floor
-+      // so 16GB macOS under warning pressure never drops 15% of slots.
++      // Sparrow (Stage B2 / H1): keep 100% of planned expert slots in the floor
++      // and leave expertLentBytes=0 so Stage B3 decode-borrow stacks cleanly.
 +      plan.expertFloorShare = 1.0;
    }
    return {plan, {}};
  }
 diff --git a/runtime/metal/abi/MoE.h b/runtime/metal/abi/MoE.h
-index 7c636dbb..c9b31114 100644
+index 7c636db..c9b3111 100644
 --- a/runtime/metal/abi/MoE.h
 +++ b/runtime/metal/abi/MoE.h
 @@ -1,4 +1,5 @@
@@ -111,7 +191,7 @@ index 7c636dbb..c9b31114 100644
  // `experts` on are slices of the shared expert.
  struct MoeTileDescriptor {
 diff --git a/runtime/metal/kernels/shared/moe.metal b/runtime/metal/kernels/shared/moe.metal
-index 6ee14e59..b9090256 100644
+index 6ee14e5..b909025 100644
 --- a/runtime/metal/kernels/shared/moe.metal
 +++ b/runtime/metal/kernels/shared/moe.metal
 @@ -1,3 +1,4 @@
@@ -186,7 +266,7 @@ index 6ee14e59..b9090256 100644
  MOE_ROUTE_SELECT_UNGATED_ENTRY(moe_route_select_f32_sigmoid_s2, SPLASH_MOE_EXPERT_SLOTS,
                                 MoeRouter::SigmoidNormalized, 2)
 diff --git a/runtime/model/ExpertStore.cpp b/runtime/model/ExpertStore.cpp
-index 2c2591d4..cfdfd641 100644
+index 2c2591d..cfdfd64 100644
 --- a/runtime/model/ExpertStore.cpp
 +++ b/runtime/model/ExpertStore.cpp
 @@ -1,3 +1,4 @@
@@ -510,7 +590,7 @@ index 2c2591d4..cfdfd641 100644
    return fixedBytesOf(geometryOf(blocks, shape), static_cast<uint32_t>(blocks.blocks.size()), shape);
  }
 diff --git a/runtime/model/ExpertStore.hpp b/runtime/model/ExpertStore.hpp
-index 44c0dc08..b8edf89a 100644
+index 44c0dc0..b8edf89 100644
 --- a/runtime/model/ExpertStore.hpp
 +++ b/runtime/model/ExpertStore.hpp
 @@ -1,4 +1,5 @@
@@ -541,8 +621,95 @@ index 44c0dc08..b8edf89a 100644
    // The bytes a store of these blocks allocates besides its chunks.
    [[nodiscard]] static uint64_t fixedBytes(const StreamedBlocks &blocks, ops::MoeShape shape);
    // The least memoryBytes the constructor accepts, and those that hold every expert.
+diff --git a/runtime/model/KvBlockCache.cpp b/runtime/model/KvBlockCache.cpp
+index 57e9dd1..a9c936f 100644
+--- a/runtime/model/KvBlockCache.cpp
++++ b/runtime/model/KvBlockCache.cpp
+@@ -1,3 +1,4 @@
++// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
+ #include "model/KvBlockCache.hpp"
+ 
+ #include "AwakeClock.hpp"
+@@ -231,8 +232,17 @@ void KvBlockCache::Impl::resolve(uint32_t layer, const Resolve &resolve, KvReadS
+       }
+     }
+   }
+-  // The floors hold every lane's laneSlots.
+-  if (misses.size() > slots.size() - pinned)
++  // Sparrow (H1): deduplicate miss keys across verify rows before checking free
++  // slot capacity — adjacent speculative rows share most top-512 selected blocks.
++  size_t uniqueMisses = 0;
++  if (!misses.empty()) {
++    std::vector<uint64_t> uniqueKeys;
++    uniqueKeys.reserve(misses.size());
++    for (const Miss &miss : misses) uniqueKeys.push_back(miss.key);
++    std::ranges::sort(uniqueKeys);
++    uniqueMisses = static_cast<size_t>(std::ranges::unique(uniqueKeys).begin() - uniqueKeys.begin());
++  }
++  if (uniqueMisses > slots.size() - pinned)
+     throw std::logic_error("a resolve misses more blocks than the hot block cache has slots it does not use");
+   reads.clear();
+   const uint64_t ghostHits = slots.ghostHits();
+diff --git a/runtime/model/Model.hpp b/runtime/model/Model.hpp
+index 94f0b55..cbce596 100644
+--- a/runtime/model/Model.hpp
++++ b/runtime/model/Model.hpp
+@@ -1,3 +1,4 @@
++// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
+ #pragma once
+ 
+ #include "metal/abi/ExecutionGeometry.h"
+@@ -439,13 +440,16 @@ struct SparseKvShape final {
+   uint32_t selectedBlocks = 0;
+   uint32_t verifyRows = 0;
+   uint32_t denseHistoryTokens = 0;
++  uint32_t cacheRows = 0;  // Sparrow (H1, inspired by HorizonKV): compact hot-block floor rows
+ 
+   // Rows' worth of spare slots, so that the lanes' selections do not evict each other's blocks.
+   static constexpr uint32_t kSpareRows = 8;
+   // Slots a layer of the hot block cache; with fewer free, a lane's resolve throws.
+   [[nodiscard]] constexpr uint64_t laneSlots() const noexcept { return uint64_t{verifyRows} * selectedBlocks; }
+   [[nodiscard]] constexpr uint64_t requiredSlots(uint32_t lanes) const noexcept {
+-    return lanes ? uint64_t{lanes} * laneSlots() + uint64_t{kSpareRows} * selectedBlocks : 0;
++    if (!lanes) return 0;
++    if (cacheRows) return uint64_t{lanes} * cacheRows * selectedBlocks;
++    return uint64_t{lanes} * laneSlots() + uint64_t{kSpareRows} * selectedBlocks;
+   }
+   bool operator==(const SparseKvShape &) const = default;
+ };
+diff --git a/runtime/model/ModelDescriptor.mm b/runtime/model/ModelDescriptor.mm
+index 543fd2c..c267d8f 100644
+--- a/runtime/model/ModelDescriptor.mm
++++ b/runtime/model/ModelDescriptor.mm
+@@ -1,3 +1,4 @@
++// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
+ #include "ModelDescriptor.hpp"
+ #include "GgufImage.hpp"
+ #include "GgufTarget.hpp"
+@@ -1229,10 +1230,20 @@ ModelDescriptor describeSourceModel(std::string name, std::string_view targetFor
+ 
+ std::optional<SparseKvShape> sparseKvShape(const QwenHybridLayout &layout) {
+   if (layout.kvLayout().reads != kv::Reads::SelectedBlocks) return std::nullopt;
++  // Sparrow (H1, inspired by HorizonKV): compact 6-row hot KV block cache floor
++  // (~162 MiB instead of 487 MiB) by default; disable with SPLASH_THIN_KV=0.
++  uint32_t cacheRows = 6;
++  if (const char *thin = std::getenv("SPLASH_THIN_KV"); thin && thin[0] == '0') {
++    cacheRows = 0;
++  } else if (const char *rows = std::getenv("SPLASH_THIN_KV_ROWS"); rows && rows[0]) {
++    const long parsed = std::strtol(rows, nullptr, 10);
++    if (parsed >= 2 && parsed <= 24) cacheRows = static_cast<uint32_t>(parsed);
++  }
+   return SparseKvShape{.blockTokens = layout.indexerBlockTokens,
+                        .selectedBlocks = layout.indexerTopBlocks,
+                        .verifyRows = ExecutionLimits::targetVerifyRows,
+-                       .denseHistoryTokens = layout.indexerTokens()};
++                       .denseHistoryTokens = layout.indexerTokens(),
++                       .cacheRows = cacheRows};
+ }
+ 
+ } // namespace
 diff --git a/runtime/model/ModelFactory.cpp b/runtime/model/ModelFactory.cpp
-index e107f687..f2dccccf 100644
+index e107f68..f2dcccc 100644
 --- a/runtime/model/ModelFactory.cpp
 +++ b/runtime/model/ModelFactory.cpp
 @@ -1,3 +1,4 @@
@@ -561,7 +728,7 @@ index e107f687..f2dccccf 100644
    if (experts.lentBytes)
      experts.elasticChunkBytes = std::min(kExpertElasticChunkBytes, experts.lentBytes / 8);
 diff --git a/runtime/model/ModelFactory.hpp b/runtime/model/ModelFactory.hpp
-index b9710e65..03eac53a 100644
+index b9710e6..03eac53 100644
 --- a/runtime/model/ModelFactory.hpp
 +++ b/runtime/model/ModelFactory.hpp
 @@ -1,4 +1,5 @@
@@ -579,7 +746,7 @@ index b9710e65..03eac53a 100644
    std::shared_ptr<SsdReaders> readers;
    gguf::Float16Weights weights = gguf::Float16Weights::Published;
 diff --git a/runtime/model/Qwen4ExpTarget.cpp b/runtime/model/Qwen4ExpTarget.cpp
-index 15ae95b3..70f52fd8 100644
+index 15ae95b..70f52fd 100644
 --- a/runtime/model/Qwen4ExpTarget.cpp
 +++ b/runtime/model/Qwen4ExpTarget.cpp
 @@ -1,3 +1,4 @@
@@ -603,7 +770,7 @@ index 15ae95b3..70f52fd8 100644
    return steps_.verifyPleRows(rows);
  }
 diff --git a/runtime/model/Qwen4ExpTarget.hpp b/runtime/model/Qwen4ExpTarget.hpp
-index d863115f..d9e96956 100644
+index d863115..d9e9695 100644
 --- a/runtime/model/Qwen4ExpTarget.hpp
 +++ b/runtime/model/Qwen4ExpTarget.hpp
 @@ -1,4 +1,5 @@
@@ -624,7 +791,7 @@ index d863115f..d9e96956 100644
                                                             std::span<const QwenTargetPrefillChunk> chunks,
                                                             const kv::PageStorage &kv, SpilledKvReads &spilled,
 diff --git a/runtime/model/Qwen4Steps.cpp b/runtime/model/Qwen4Steps.cpp
-index b88a319c..a673790d 100644
+index b88a319..a673790 100644
 --- a/runtime/model/Qwen4Steps.cpp
 +++ b/runtime/model/Qwen4Steps.cpp
 @@ -1,3 +1,4 @@
@@ -658,7 +825,7 @@ index b88a319c..a673790d 100644
  
  QwenTargetScratchBytes Qwen4Steps::scratchBytes(const QwenTargetGeometry &geometry, uint64_t tableRowBytes,
 diff --git a/runtime/model/Qwen4Steps.hpp b/runtime/model/Qwen4Steps.hpp
-index 071a7e19..d7d27f28 100644
+index 071a7e1..d7d27f2 100644
 --- a/runtime/model/Qwen4Steps.hpp
 +++ b/runtime/model/Qwen4Steps.hpp
 @@ -1,4 +1,5 @@
@@ -680,7 +847,7 @@ index 071a7e19..d7d27f28 100644
    // `transient` views the arena's memory for it; without one those tensors are empty. No row lies at `end` or past it.
    [[nodiscard]] Qwen4Scratch prefillScratch(uint32_t index, const metal::MetalBuffer &transient = {},
 diff --git a/runtime/model/QwenTarget.cpp b/runtime/model/QwenTarget.cpp
-index 92ffa234..4d0a7826 100644
+index 92ffa23..4d0a782 100644
 --- a/runtime/model/QwenTarget.cpp
 +++ b/runtime/model/QwenTarget.cpp
 @@ -1,3 +1,4 @@
@@ -704,7 +871,7 @@ index 92ffa234..4d0a7826 100644
    return weightsBase_.logitsProjection;
  }
 diff --git a/runtime/model/QwenTarget.hpp b/runtime/model/QwenTarget.hpp
-index 9a4565ad..1245f9a1 100644
+index 9a4565a..1245f9a 100644
 --- a/runtime/model/QwenTarget.hpp
 +++ b/runtime/model/QwenTarget.hpp
 @@ -1,4 +1,5 @@
@@ -727,7 +894,7 @@ index 9a4565ad..1245f9a1 100644
    [[nodiscard]] const ops::Projection &
    vocabularyProjection() const noexcept;
 diff --git a/runtime/model/Runtime.cpp b/runtime/model/Runtime.cpp
-index d9b8010f..42dbca0d 100644
+index d9b8010..42dbca0 100644
 --- a/runtime/model/Runtime.cpp
 +++ b/runtime/model/Runtime.cpp
 @@ -1,3 +1,4 @@
@@ -880,7 +1047,7 @@ index d9b8010f..42dbca0d 100644
    use(buffers.ffn(), buffers.hidden);
  }
 diff --git a/runtime/model/RuntimeArenas.cpp b/runtime/model/RuntimeArenas.cpp
-index 37e9f8de..ba83982a 100644
+index 37e9f8d..ba83982 100644
 --- a/runtime/model/RuntimeArenas.cpp
 +++ b/runtime/model/RuntimeArenas.cpp
 @@ -1,3 +1,4 @@
@@ -900,7 +1067,7 @@ index 37e9f8de..ba83982a 100644
  }
  
 diff --git a/runtime/model/RuntimeArenas.hpp b/runtime/model/RuntimeArenas.hpp
-index 34b8fad3..0ad23dea 100644
+index 34b8fad..0ad23de 100644
 --- a/runtime/model/RuntimeArenas.hpp
 +++ b/runtime/model/RuntimeArenas.hpp
 @@ -1,4 +1,5 @@
@@ -948,7 +1115,7 @@ index 34b8fad3..0ad23dea 100644
  
    [[nodiscard]] uint32_t lanes() const noexcept { return geometry_.target.lanes; }
 diff --git a/runtime/model/StepScratch.hpp b/runtime/model/StepScratch.hpp
-index 386ca849..fe87c040 100644
+index 386ca84..fe87c04 100644
 --- a/runtime/model/StepScratch.hpp
 +++ b/runtime/model/StepScratch.hpp
 @@ -1,4 +1,5 @@
@@ -1042,7 +1209,7 @@ index 386ca849..fe87c040 100644
  
  } // namespace splash::model
 diff --git a/runtime/ops/MoE.cpp b/runtime/ops/MoE.cpp
-index 0bd3529f..4980fb91 100644
+index 0bd3529..4980fb9 100644
 --- a/runtime/ops/MoE.cpp
 +++ b/runtime/ops/MoE.cpp
 @@ -1,3 +1,4 @@
@@ -1098,7 +1265,7 @@ index 0bd3529f..4980fb91 100644
    if (shape.sharedGate) bindings.insert(bindings.end(), {input, sharedScalarGate.plane0});
    bindings.insert(bindings.end(), {selected, routingWeights});
 diff --git a/runtime/ops/MoE.hpp b/runtime/ops/MoE.hpp
-index 6aff2e46..6c0b8f15 100644
+index 6aff2e4..6c0b8f1 100644
 --- a/runtime/ops/MoE.hpp
 +++ b/runtime/ops/MoE.hpp
 @@ -1,4 +1,5 @@

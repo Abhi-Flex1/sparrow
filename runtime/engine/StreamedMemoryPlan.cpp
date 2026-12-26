@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -18,6 +19,23 @@ namespace {
 constexpr uint64_t kResidentAllowanceTokens = 65'536;
 // The pages before its open page that a Spill request keeps Full, since a decode reads its latest blocks most.
 constexpr uint32_t kSpillWindowPages = 64;
+
+// Sparrow (H1, inspired by HorizonKV): default ON for contexts > 32K (override via SPLASH_THIN_KV=0|1).
+bool thinKvActive(uint64_t requestedContextTokens) noexcept {
+  if (const char *v = std::getenv("SPLASH_THIN_KV"); v && v[0]) {
+    if (v[0] == '0') return false;
+    if (v[0] == '1') return true;
+  }
+  return requestedContextTokens == 0 || requestedContextTokens > 32'768;
+}
+
+uint64_t thinKvResidentTokens() noexcept {
+  if (const char *v = std::getenv("SPLASH_THIN_KV_RESIDENT"); v && v[0]) {
+    const long parsed = std::strtol(v, nullptr, 10);
+    if (parsed >= 2048 && parsed <= 65536) return static_cast<uint64_t>(parsed);
+  }
+  return 4'096;
+}
 
 // Every context holds its speculative rows too.
 uint64_t kvTokens(uint64_t tokens) noexcept { return tokens + model::ExecutionLimits::speculativeScratchTokens; }
@@ -93,7 +111,7 @@ KvSpillPlan planSpill(const StreamedMemoryInputs &in, uint64_t floors) {
       .geometry = {.fullPageBytes = layout.bytesPerModelPage(),
                    .indexPageBytes = layout.indexBytesPerModelPage(),
                    .densePages = static_cast<uint32_t>(kv::pagesOf(shape.denseHistoryTokens)),
-                   .windowPages = kSpillWindowPages,
+                   .windowPages = thinKvActive(in.requestedContextTokens) ? 16u : kSpillWindowPages,
                    .groupPages = in.groupPages},
       .hotFloorBytes = extentsBytes(layout, shape.requiredSlots(1) >> SPLASH_ATTENTION_LOCATION_BLOCK_BITS,
                                     layout.kvBytesPerModelPage()),
@@ -155,12 +173,13 @@ StreamedMemoryResult planParts(const StreamedMemoryInputs &in, const Part &exper
   // A plan that spills has arenas of its own, at least as large.
   uint64_t spillFloors = 0;
   if (!checkedAdd(floors, saturatingSubtract(spillArenaBytes, arenaBytes), spillFloors)) return overflow();
-  // Sparrow (Stage B2): when --max-context asks for a bounded context that
-  // already fits completely in resident KV beside the non-spill floors (and no
-  // explicit --sparse-kv-memory was requested), skip planSpill() so the unused
-  // kv_spill / hot_kv floor (~683 MiB) goes to expert cache instead.
+  // Sparrow (Stage B2 / H1): when thin-KV spill is disabled and --max-context
+  // fits completely in resident KV, skip planSpill() so unused kv_spill floor
+  // goes to expert cache. When thin-KV spill is active (>32K by default), keep
+  // planSpill() enabled so cold KV spills to NVMe and reclaims ~750+ MiB for experts.
+  const bool useThinKv = thinKvActive(in.requestedContextTokens);
   bool skipSpill = false;
-  if (in.requestedContextTokens > 0 && !in.hotCacheBytes) {
+  if (!useThinKv && in.requestedContextTokens > 0 && !in.hotCacheBytes) {
     const uint32_t floorBlocks = kvWindowFloorBlocks(layout, in.groupPages);
     const uint64_t pages = kvBlockPages(layout, kv::pagesOf(kvTokens(in.requestedContextTokens)), floorBlocks);
     uint64_t budget = pages;
@@ -230,7 +249,8 @@ StreamedMemoryResult planParts(const StreamedMemoryInputs &in, const Part &exper
   int64_t rest = static_cast<int64_t>(in.hardBudgetBytes - floors);
   // In pages: all of the requested context, or for a spill-capable target the resident allowance.
   const auto allowancePages = [&](bool streaming) {
-    const uint64_t cap = std::min<uint64_t>(in.windowTokens, kResidentAllowanceTokens);
+    const uint64_t residentCap = (spill.enabled && useThinKv) ? thinKvResidentTokens() : kResidentAllowanceTokens;
+    const uint64_t cap = std::min<uint64_t>(in.windowTokens, residentCap);
     const uint64_t requested = in.requestedContextTokens;
     const uint64_t tokens = !requested ? cap : spill.enabled ? std::min(cap, requested) : requested;
     const uint32_t floorBlocks = kvWindowFloorBlocks(layout, streaming ? in.groupPages : 0);
@@ -291,12 +311,12 @@ StreamedMemoryResult planParts(const StreamedMemoryInputs &in, const Part &exper
     plan.cachedStatesBytes = in.cachedStateBytes;
   }
   if (experts.automatic && plan.expertBytes) {
-    if (spill.enabled)
+    if (spill.enabled && !useThinKv)
       plan.expertLentBytes = std::min(spill.floorBytes - spill.heldBytes(),
                                       saturatingSubtract(in.experts.storeBytes, plan.expertBytes));
     else
-      // Sparrow (Stage B2): keep 100% of planned expert slots in the floor
-      // so 16GB macOS under warning pressure never drops 15% of slots.
+      // Sparrow (Stage B2 / H1): keep 100% of planned expert slots in the floor
+      // and leave expertLentBytes=0 so Stage B3 decode-borrow stacks cleanly.
       plan.expertFloorShare = 1.0;
   }
   return {plan, {}};

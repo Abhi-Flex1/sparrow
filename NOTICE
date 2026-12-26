@@ -5,17 +5,23 @@ This product includes software derived from Splash (https://github.com/incoai/sp
 licensed under the Apache License, Version 2.0.
 
 Major modifications made by Sparrow on top of Splash 1.9.2:
+- Lossless thin-KV NVMe spilling (H1, SPLASH_THIN_KV=1 by default for >32K
+  context, inspired by ashhart/HKV): deduplicates per-row KvBlockCache misses,
+  compacts the hot KV block floor (~162 MiB vs 487 MiB) and resident KV cap,
+  reclaiming ~750+ MiB for resident MoE experts and unlocking 256K context on
+  16GB Macs while keeping exact per-step QSAIndexer retrieval.
 - Low-memory prefill-scratch to decode expert-cache 1:1 memory borrowing (Stage B3,
   SPLASH_PREFILL_SWAP) with ReplyDraft safety guard under macOS memory pressure.
-- Spill-reserve reclamation into 100% resident expert floor when --max-context fits
-  in resident KV (Stage B2).
+- Spill-reserve reclamation into 100% resident expert floor when thin-KV spill is
+  disabled and --max-context fits in resident KV (Stage B2).
 - Cache-aware MoE decode routing (SPLASH_CACHE_DELTA / SPLASH_CACHE_PREDICT) in
   Metal kernels and host scheduling, keeping selected expert weights unbiased.
 - SSD-streaming concurrency and decode read-ahead tuning (kCycleRows=16,
   kAheadReaders=8, kPrefillGroupChunks=2, configurable SPLASH_AHEAD_CAP=1,
   SPLASH_LAYER_STATS=1).
 - Standalone bilingual Web Control & Chat Panel (panel/) with 16GB-calibrated
-  macOS reclaimable-memory auto-budgeting, whose visual layout is inspired by Strata.
+  macOS reclaimable-memory auto-budgeting and persistent cold-session support
+  (--persistent-cache), whose visual layout is inspired by Strata.
 
 See LICENSE and THIRD_PARTY_NOTICES for full upstream licensing and third-party
 attribution details.

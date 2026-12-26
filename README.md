@@ -14,16 +14,18 @@
 
 ---
 
-## Why Sparrow? Real-World Speed Using Under 6 GB of RAM
+## Why Sparrow? Real-World Speed Using ~6 GB of RAM
 
 Most local 30B+ LLM setups expect a nearly empty 16GB Mac — forcing you to quit Chrome, your IDE, and chat apps just to load a model without OOM or swap thrashing.
 
-**Sparrow does not need all 16GB of your memory.** With a `7424M` memory budget and **96K context** enabled, Sparrow's actual measured peak RAM usage is only **5.75–6.02 GB**:
+**Sparrow** does not need all 16GB of your memory. With a `7424M` memory budget and **96K–256K context** enabled, Sparrow's actual measured peak RAM usage stays at only **5.67–6.64 GB**:
 
 - **~5.80 GB peak RAM** on short/medium prompts (coding & math reasoning) → **37.2–38.2 tok/s** average decode (**93.4%** expert hit rate).
-- **~5.75–5.84 GB peak RAM** at 16K context → **26.0–27.5 tok/s** average decode (up to **29.5 tok/s** peak; **2.1× faster** than stock Splash 1.9.2 under the exact same budget).
-- **~5.92–6.01 GB peak RAM** at 32K context → **22.7 tok/s** average decode (**24.8 tok/s** peak; **2.5× faster** than stock Splash 1.9.2).
-- **Only ~8.8–9.2 GB SSD read per 256-token long-context reply** (~90% MoE expert cache hit rate, **−76% to −78% less SSD wear** than stock Splash 1.9.2's 38–40 GB/reply).
+- **~6.62 GB peak RAM** at 16K context (96K budget) → **28.2 tok/s** average decode (**28.6 tok/s** peak; **2.30× faster** than stock Splash 1.9.2 under the exact same budget, with **33.2%** of all MoE experts resident!).
+- **~6.64 GB peak RAM** at 32K context (96K budget) → **24.4 tok/s** average decode (**26.8 tok/s** peak; **2.67× faster** than stock Splash 1.9.2).
+- **256K context unlocked** at only **6.41 GB peak RAM** → **27.9 tok/s** average decode (**3,158** resident decode experts).
+- **Only ~6.2–6.6 GB SSD read per 256-token long-context reply** (**93.6%–93.8%** MoE expert cache hit rate, **−83% to −85% less SSD wear** than stock Splash 1.9.2's 38–40 GB/reply).
+- **~1.0 s Cold Restart Resume**: With persistent SSD cache enabled (`--persistent-cache`), restarting Sparrow or unloading the model resumes a 16K session in **1.01 s** instead of re-prefilling for ~50 s.
 
 Because Sparrow stays under ~6 GB peak footprint (and explicitly protects macOS headroom even under `warning` memory pressure and active swap), **it is genuinely practical for daily Mac use**: you can keep your browser tabs, editor/IDE, terminals, and messaging apps open while running a 35B MoE model locally at interactive speeds.
 
@@ -35,20 +37,20 @@ All runs below were measured back-to-back on the exact same **16GB Apple M3 MacB
 
 | Engine & Configuration | Context | Resident Experts (Decode) | Prefill Mean (tok/s) | Decode Mean (tok/s) | Per-Run Decode (tok/s) | Expert Hit Rate | SSD Read / Reply | Peak RAM |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Official Splash 1.9.2 (unmodified)** | ~0.7K | 1,306 (12.8%) | 199.0 | **13.66** | 13.42 / 13.33 / 14.27 | 53.12% | 34.06 GB | 5.27 GB |
-| **Sparrow 1.9.2 (`δ=0`, bit-exact routing)** | ~0.7K | **2,644 (25.8%)** | **231.6** *(+16%)* | **19.40** *(+42.0%)* | 18.95 / 19.42 / 19.85 | 77.18% | 18.94 GB *(−44%)* | 5.67–5.68 GB |
-| **Sparrow 1.9.2 (`δ=0.3`, default)** | **~0.7K** | **2,644 (25.8%)** | **220.4** *(+11%)* | **28.44** *(2.08×)* | **26.73 / 29.57 / 29.20** | **90.68%** | **8.68 GB** *(−75%)* | **5.67–5.68 GB** |
-| **Official Splash 1.9.2 (unmodified)** | 16K | 1,306 (12.8%) | 324.0 | **12.26** | 12.31 / 12.22 | 51.57% | 38.41 GB | 5.35–5.49 GB |
-| **Sparrow 1.9.2 (`δ=0`, bit-exact routing)** | 16K | **2,644 (25.8%)** | 294.3 | **15.02** *(+22.5%)* | 17.94 / 12.92 | 73.45% | 22.04 GB *(−43%)* | 5.75–5.84 GB |
-| **Sparrow 1.9.2 (`δ=0.3`, default)** | **16K** | **2,644 (25.8%)** | 293.5 | **26.02** *(2.12×)* | **27.22 / 24.92** | **89.47%** | **9.23 GB** *(−76%)* | **5.75–5.84 GB** |
-| **Official Splash 1.9.2 (unmodified)** | 32K | 1,306 (12.8%) | 279.4 | **9.15** | 7.97 / 10.73 | 53.34% | 40.28 GB | 5.53–5.62 GB |
-| **Sparrow 1.9.2 (`δ=0.3`, default)** | **32K** | **2,644 (25.8%)** | 254.4 | **22.74** *(2.49×)* | **24.78 / 21.01** | **90.52%** | **8.75 GB** *(−78%)* | **5.92–6.01 GB** |
+| **Official Splash 1.9.2 (unmodified)** | ~0.7K (`96K`) | 1,306 (12.8%) | 199.0 | **13.66** | 13.42 / 13.33 / 14.27 | 53.12% | 34.06 GB | 5.27 GB |
+| **Sparrow 1.9.2 (`δ=0`, bit-exact)** | ~0.7K (`96K`) | **2,644 (25.8%)** | **231.6** *(+16%)* | **19.40** *(+42.0%)* | 18.95 / 19.42 / 19.85 | 77.18% | 18.94 GB *(−44%)* | 5.67–5.68 GB |
+| **Sparrow 1.9.2 (`δ=0.3`, default)** | **~0.7K (`96K`)** | **2,644 (25.8%)** | **220.4** *(+11%)* | **28.44** *(2.08×)* | **26.73 / 29.57 / 29.20** | **90.68%** | **8.68 GB** *(−75%)* | **5.67–5.68 GB** |
+| **Official Splash 1.9.2 (unmodified)** | 16K (`96K`) | 1,306 (12.8%) | 324.0 | **12.26** | 12.31 / 12.22 | 51.57% | 38.41 GB | 5.35–5.49 GB |
+| **Sparrow 1.9.2 (`δ=0`, B2+B3+H1, bit-exact)** | 16K (`96K`) | **3,397 (33.2%)** | 293.4 | **14.43** *(r1 18.52)* | 18.52 / 11.82 | **82.22%** | 16.97 GB *(−56%)* | 6.62–6.63 GB |
+| **Sparrow 1.9.2 (`δ=0.3`, B2+B3+H1, default)** | **16K (`96K`)** | **3,397 (33.2%)** | **307.8** | **28.20** *(2.30×)* | **28.57 / 27.83** | **93.62%** | **6.56 GB** *(−83%)* | **6.62 GB** |
+| **Official Splash 1.9.2 (unmodified)** | 32K (`96K`) | 1,306 (12.8%) | 279.4 | **9.15** | 7.97 / 10.73 | 53.34% | 40.28 GB | 5.53–5.62 GB |
+| **Sparrow 1.9.2 (`δ=0.3`, B2+B3+H1, default)** | **32K (`96K`)** | **3,397 (33.2%)** | 254.6 | **24.40** *(2.67×)* | **26.76 / 22.43** | **93.78%** | **6.15 GB** *(−85%)* | **6.63–6.64 GB** |
+| **Sparrow 1.9.2 (`δ=0.3`, B2+B3+H1, `256K`!)** | **16K (`256K`)** | **3,158 (30.8%)** | **297.1** | **27.90** *(2.28×)* | **28.78 / 27.07** | **92.40%** | **7.11 GB** *(−81%)* | **6.41–6.42 GB** |
 
-> **Summary of Fair Same-Model / Same-Budget Gains (`7424M / 96K / IQ2_XS`)**:
-> - **2.02× more resident decode experts** (`1,306 → 2,644` slots, `12.8% → 25.8%`) within the exact same `7424M` budget (peak RAM stays **5.67–6.01 GB**).
-> - **Bit-exact mode (`δ=0`)**: **+42.0% faster decode at short context** (`13.66 → 19.40 tok/s`, +16% faster prefill too) and **+22.5% at 16K** (`12.26 → 15.02 tok/s`, first run `17.94`), cutting SSD reads by **−43% to −44%** with **zero output difference**.
-> - **Default mode (`δ=0.3`)**: **2.08× faster at ~0.7K** (`13.66 → 28.44 tok/s`, reaching **37.2–38.2 tok/s** when warmed across continuous coding/math sessions below), **2.12× faster at 16K** (`12.26 → 26.02 tok/s`), and **2.49× faster at 32K** (`9.15 → 22.74 tok/s`), while cutting decode SSD reads by **−75% to −78%** (**~4.0×–4.6× less SSD wear**).
-> - **Trade-off**: On 16K/32K long prefill, Sparrow is ~5–9% slower than unmodified Splash 1.9.2 due to smaller prefill chunk grouping (`kPrefillGroupChunks=2`); on short prompts (~0.7K), Sparrow's larger floor cache actually makes prefill **+11% to +16% faster**.
+> **Summary of Fair Same-Model / Same-Budget Gains (`7424M / IQ2_XS`)**:
+> - **2.60× more resident decode experts** (`1,306 → 3,397` slots, `12.8% → 33.2%` — one-third of all 10,240 experts!) within the exact same `7424M` budget, while staying well under the ~8.3 GB macOS paging cliff (**peak RAM 5.67–6.64 GB**).
+> - **100% Bit-Exact Lossless H1 Thin-KV verified**: Comparing `SPLASH_THIN_KV=0` (resident KV) vs `SPLASH_THIN_KV=1` (spilled KV) at `δ=0, temp=0, --verify-rows all` on 8K and 16K prompts produced **100% character-identical outputs** (551/551 and 444/444 chars), with **95.6%** hot KV block hit rate (`162 MiB`).
+> - **Default mode (`δ=0.3`)**: **2.08× faster at ~0.7K** (`13.66 → 28.44 tok/s`, reaching **37.2–38.2 tok/s** when warmed across continuous coding/math sessions below), **2.30× faster at 16K** (`12.26 → 28.20 tok/s`), **2.67× faster at 32K** (`9.15 → 24.40 tok/s`), and **27.90 tok/s with 256K context unlocked** — cutting decode SSD reads by **−83% to −85%** (**~5.9×–6.5× less SSD wear**).
 
 - **Bit-exactness verified**: With `SPLASH_CACHE_DELTA=0`, `temperature=0`, and `--verify-rows all`, `SPLASH_PREFILL_SWAP=1` vs `0` produces **100% character-identical** outputs across consecutive multi-turn prompts.
 - **Long-context needle retrieval**: 14/14 runs passed needle-in-a-haystack verification (`needle_ok=true`, zero memory audit anomalies).
@@ -80,18 +82,19 @@ To verify that cache-aware routing (`δ=0.3`) preserves model intelligence while
 
 Sparrow builds directly on Splash 1.9.2's Metal 4 kernels, DFlash2 speculative decoding, and SSD-streamed MoE architecture, adding targeted optimizations for 16GB Macs (see [docs/sparrow-optimizations.md](docs/sparrow-optimizations.md) for full details):
 
-1. **Prefill↔Decode 1:1 Memory Borrowing (`SPLASH_PREFILL_SWAP=1`, Stage B3)**
-   During decode, large prefill-only scratch buffers (`~463 MiB`) sit idle. Sparrow releases prefill-only buffers (keeping tiny RoPE tables in `DecodeArena`) and lends that exact budget 1:1 to `ExpertStore` as decode-only elastic expert slots — lifting resident decode experts from **2,154 (21.0%) → 2,644 (25.8%)** with **zero extra peak RAM**, cutting decode SSD reads by **−24%** and boosting decode speed by **+8.5%** on top of 1.9.2 (while guarding `ReplyDraft` under macOS memory pressure).
-2. **Spill-Reserve Reclamation to Resident Floor (Stage B2)**
-   When `--max-context` fits entirely in resident KV cache, Sparrow skips unused KV spill reservations and locks **100% of planned expert slots into the resident floor** so macOS `warning` memory pressure on 16GB Macs never starves the expert cache.
-3. **Cache-Aware MoE Decode Routing (`SPLASH_CACHE_DELTA=0.3`, `SPLASH_CACHE_PREDICT=1`)**
-   In the Metal MoE routing kernel, experts already resident in unified memory receive a small logit tie-break bonus `δ` during top-8 selection while keeping final softmax/gating weights **100% unbiased** (prefill is untouched). At `δ=0.3`, decode expert hit rate reaches **~90%**, slashing SSD reads without degrading quality. Set `δ=0` anytime for bit-exact upstream routing.
-4. **SSD-Streaming & Read-Ahead Tuning (`cr16-ar8-g2` + `SPLASH_AHEAD_CAP=1`)**
-   Tuned cycle rows (`16`), read-ahead threads (`8`), prefill chunk grouping (`2`), and decode read-ahead cap (`1`, matching 1.9.2's behavior while remaining configurable via `SPLASH_AHEAD_CAP`).
-5. **16GB-Calibrated Auto Memory Budgeter & Strata-Inspired Web UI (`panel/`)**
-   - Estimates macOS `reclaimable` memory identically to Splash's `MemoryGovernor`, automatically picks a safe `--max-memory` budget, and steps down in `256 MiB` increments if macOS refuses startup headroom.
-   - Real-time monitoring of engine RAM vs budget, resident expert slots, decode hit rate, SSD read rate, macOS memory pressure, thermal state, context fill, and prefix cache reuse.
-   - Built-in local Chat UI with streaming reasoning trace, adjustable `δ` / reasoning effort, Dark/Light theme, and **English / 简体中文** toggle (English default).
+1. **Lossless Thin-KV NVMe Spilling (`SPLASH_THIN_KV=1`, H1 — Default ON for `>32K`)**
+   Qwen4's 10 full-attention layers already select only top-512 4-token blocks (2,048 tokens) via `QSAIndexer`. Inspired by HorizonKV, Sparrow deduplicates `KvBlockCache` misses across speculative verify rows, shrinks the hot KV block floor from `487 MiB → 162 MiB`, trims resident KV allowance to `4K` + `512`-token hot window, and spills cold KV pages to NVMe — reclaiming **~750+ MiB** for resident MoE experts (**`2,644 → 3,397` slots / 33.2%**) and unlocking **256K context** on 16GB Macs while keeping **100% bit-exact per-step `QSAIndexer` attention** (93%–95.6% hot KV hit rate).
+2. **Prefill↔Decode 1:1 Memory Borrowing (`SPLASH_PREFILL_SWAP=1`, Stage B3)**
+   During decode, large prefill-only scratch buffers (`~463 MiB`) sit idle. Sparrow releases prefill-only buffers (keeping tiny RoPE tables in `DecodeArena`) and lends that exact budget 1:1 to `ExpertStore` as decode-only elastic expert slots — stacking cleanly with H1 to lift resident decode experts by **+490 slots** with **zero extra peak RAM** (while guarding `ReplyDraft` under macOS memory pressure).
+3. **Persistent Cold Sessions (`--persistent-cache`, H2 — Default ON in Web Panel)**
+   Keeps SSD prefix & KV cache across engine unloads and restarts so returning to a 16K–96K document or codebase resumes in **~1.0 s TTFT** (48× faster than re-prefilling).
+4. **Spill-Reserve Reclamation to Resident Floor (Stage B2)**
+   When thin-KV spill is disabled (`SPLASH_THIN_KV=0`) or `--max-context ≤ 32K`, Sparrow skips unused KV spill reservations and locks **100% of planned expert slots into the resident floor** so macOS `warning` memory pressure never starves the expert cache.
+5. **Cache-Aware MoE Decode Routing (`SPLASH_CACHE_DELTA=0.3`, `SPLASH_CACHE_PREDICT=1`)**
+   In the Metal MoE routing kernel, experts already resident in unified memory receive a small logit tie-break bonus `δ` during top-8 selection while keeping final softmax/gating weights **100% unbiased** (prefill is untouched). At `δ=0.3`, decode expert hit rate reaches **93.6%**, slashing SSD reads without losing benchmark accuracy (`90/100` vs `90/100`). Set `δ=0` anytime for bit-exact upstream routing.
+6. **SSD-Streaming Tuning & 16GB-Calibrated Strata-Inspired Web UI (`panel/`)**
+   - Tuned cycle rows (`16`), read-ahead threads (`8`), prefill chunk grouping (`2`), and decode read-ahead cap (`1`).
+   - Auto-sizes `--max-memory` from macOS `reclaimable` headroom with live RAM/hit-rate/SSD monitors, streaming reasoning Chat UI, Dark/Light theme, and **English / 简体中文** toggle (English default).
 
 ---
 
@@ -108,11 +111,11 @@ Sparrow builds directly on Splash 1.9.2's Metal 4 kernels, DFlash2 speculative d
 
 ### Option A: Prebuilt Release (Recommended — No Xcode Needed)
 
-1. Download `sparrow-v1.9.2-sparrow.1-macos-arm64.tar.gz` from [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases).
+1. Download `sparrow-v1.9.2-sparrow.2-macos-arm64.tar.gz` from [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases).
 2. Extract and remove macOS quarantine attribute (unsigned community build):
    ```bash
-   tar -xzf sparrow-v1.9.2-sparrow.1-macos-arm64.tar.gz
-   cd sparrow-v1.9.2-sparrow.1
+   tar -xzf sparrow-v1.9.2-sparrow.2-macos-arm64.tar.gz
+   cd sparrow-v1.9.2-sparrow.2
    xattr -dr com.apple.quarantine .
    ```
 3. Launch the Web Control & Chat Panel:
@@ -176,6 +179,8 @@ Connect any OpenAI- or Anthropic-compatible client (Claude Code, OpenCode, Codex
 | `SPLASH_CACHE_DELTA` | `0` (CLI) / `0.3` (Panel) | Logit bonus for resident experts during decode routing (`0` = exact upstream, `0.3` recommended, `>0.5` may increase repetition on long outputs). |
 | `SPLASH_CACHE_PREDICT` | `0` (CLI) / `1` (Panel) | Set to `1` alongside `SPLASH_CACHE_DELTA > 0` so read-ahead prediction matches cache-aware routing. |
 | `SPLASH_PREFILL_SWAP` | `1` | Stage B3 prefill-scratch ↔ decode expert-cache 1:1 memory borrowing (`0` to disable). |
+| `SPLASH_THIN_KV` | `1` (`>32K`) | H1 lossless thin-KV NVMe spill (`0` to keep all KV resident, `1` to force on even `≤32K`). |
+| `SPLASH_THIN_KV_ROWS` | `6` | Hot KV block cache floor rows when `SPLASH_THIN_KV` is active (`6` ≈ `162 MiB`). |
 | `SPLASH_AHEAD_CAP` | `1` | Max decode read-ahead layers (`1` is fastest and lowest SSD wear on 16GB Macs). |
 | `SPLASH_LAYER_STATS` | `0` | Set to `1` to log per-layer decode expert miss/hit statistics on shutdown. |
 
@@ -187,7 +192,7 @@ All Sparrow `1.9.2` benchmarks above were measured with the exact models below:
 
 | Role | Model / Variant | Hugging Face Repo | Disk Size | Notes |
 |---|---|---|---:|---|
-| **Target Model (Tested & Recommended)** | `Qwen4-35B-A3B` **`AD-IQ2_XS`** GGUF (2 shards: `...-00001-of-00002.gguf` & `...-00002-of-00002.gguf`) | [`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) | ~22.6 GiB | Fastest decode on 16GB Macs (`27.5 tok/s` @ 16K). Optional `mmproj-Qwen4-35B-A3B-BF16.gguf` (~861 MiB) for vision; use `--language-only` for text-only to maximize resident experts. |
+| **Target Model (Tested & Recommended)** | `Qwen4-35B-A3B` **`AD-IQ2_XS`** GGUF (2 shards: `...-00001-of-00002.gguf` & `...-00002-of-00002.gguf`) | [`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) | ~22.6 GiB | Fastest decode on 16GB Macs (`28.2 tok/s` @ 16K, `37–38 tok/s` short context). Optional `mmproj-Qwen4-35B-A3B-BF16.gguf` (~861 MiB) for vision; use `--language-only` for text-only to maximize resident experts. |
 | **Speculative Draft Model (Required for top speed)** | `Qwen4-35B-A3B-DFlash2` | [`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) | ~754 MiB | Auto-selected when using `--model`, or download locally and pass via `--draft-model`. |
 | **Alternative GGUF (Official/Unsloth)** | `Qwen4-35B-A3B` GGUF (`IQ2_XS` / `UD-Q4_K_M`, etc.) | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) | varies | Standard non-abliterated GGUF quantizations; works directly with `--model unsloth/Qwen4-35B-A3B-GGUF:<VARIANT>`. |
 
@@ -209,6 +214,7 @@ Sparrow preserves upstream `incoai/splash` Git history and maintains its engine 
 Sparrow is licensed under the **[Apache License 2.0](LICENSE)** (see [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)). We deeply appreciate the open-source projects and researchers whose code, benchmarks, and architectural insights made Sparrow possible:
 
 - **[incoai/splash](https://github.com/incoai/splash)** *(Apache 2.0)* — The core inference engine, Metal 4 / MPP kernels, ARC `SlotRecycler`, SSD-streamed `ExpertStore`, and [DFlash2](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) speculative decoding integration.
+- **[ashhart/HKV (HorizonKV)](https://github.com/ashhart/HKV)** *(MIT)* — Inspired **H1 (`SPLASH_THIN_KV`)** compact O(1) GPU KV working-set spilling to NVMe for `Qwen4-35B-A3B` (reclaiming ~750+ MiB for MoE experts and unlocking 256K context) and **H2** persistent cold NVMe session workflows (`--persistent-cache`).
 - **[IPADS-SAI/Mobiinfer-Android](https://github.com/IPADS-SAI/Mobiinfer-Android)** — Inspired **Stage B3 (`SPLASH_PREFILL_SWAP`)** prefill↔decode memory borrowing (reclaiming prefill-only buffers for decode expert slots, inspired by [PR #92](https://github.com/IPADS-SAI/Mobiinfer-Android/pull/92)), as well as our cross-layer decode prefetch capping (`SPLASH_AHEAD_CAP`) and per-layer miss diagnostics (`SPLASH_LAYER_STATS`).
 - **[Layr-Labs/mlxfast-qwen4-35b-a3b-engine](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine)** *(Yukon Qwen4-35B-A3B benchmark community, e.g. [#1100](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1100), [#1123](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1123), [#1148](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1148), [#1162](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1162))* — Inspired workspace/scratch memory reuse, KV reservation auditing (leading to **Stage B2** spill-reserve reclamation), and strict `temperature=0` bit-exactness verification discipline.
 - **sushi (`--expert-cache-bias`)** — Inspired our **cache-aware MoE decode routing (`SPLASH_CACHE_DELTA` / `SPLASH_CACHE_PREDICT`)**, adding a small selection-time logit bonus for experts already resident in unified memory while keeping selected weights unbiased.

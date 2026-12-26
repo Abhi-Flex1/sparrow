@@ -1,3 +1,4 @@
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 #include "engine/NativeArguments.hpp"
 #include "Supervision.hpp"
 
@@ -229,6 +230,13 @@ NativeArguments parseNativeArguments(int argc, const char *const *argv) {
   resources.modelRoot = requireModelRoot(argv[2]);
   model::ModelDescriptor inspected = inspectModel(resources.modelRoot, loopAdapter);
   result.maxContext = parseLimit<uint32_t>("MAX_CONTEXT", argv[3]);
+  // Sparrow (H1): enable lossless thin-KV NVMe spilling by default for contexts > 32K
+  // when SSD cache is enabled (override via SPLASH_THIN_KV=0|1).
+  if (resources.cacheDisk.automatic || resources.cacheDisk.bytes) {
+    const char *thin = std::getenv("SPLASH_THIN_KV");
+    const bool enableThin = (thin && thin[0]) ? (thin[0] != '0') : (result.maxContext == 0 || result.maxContext > 32'768);
+    if (enableThin) resources.kvSpillAlways = true;
+  }
   try {
     resources.model = model::servedFor(std::move(inspected), result.maxContext);
   } catch (const std::invalid_argument &error) {

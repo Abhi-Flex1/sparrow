@@ -1,3 +1,4 @@
+// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
 #include "ModelDescriptor.hpp"
 #include "GgufImage.hpp"
 #include "GgufTarget.hpp"
@@ -1229,10 +1230,20 @@ ModelDescriptor describeSourceModel(std::string name, std::string_view targetFor
 
 std::optional<SparseKvShape> sparseKvShape(const QwenHybridLayout &layout) {
   if (layout.kvLayout().reads != kv::Reads::SelectedBlocks) return std::nullopt;
+  // Sparrow (H1, inspired by HorizonKV): compact 6-row hot KV block cache floor
+  // (~162 MiB instead of 487 MiB) by default; disable with SPLASH_THIN_KV=0.
+  uint32_t cacheRows = 6;
+  if (const char *thin = std::getenv("SPLASH_THIN_KV"); thin && thin[0] == '0') {
+    cacheRows = 0;
+  } else if (const char *rows = std::getenv("SPLASH_THIN_KV_ROWS"); rows && rows[0]) {
+    const long parsed = std::strtol(rows, nullptr, 10);
+    if (parsed >= 2 && parsed <= 24) cacheRows = static_cast<uint32_t>(parsed);
+  }
   return SparseKvShape{.blockTokens = layout.indexerBlockTokens,
                        .selectedBlocks = layout.indexerTopBlocks,
                        .verifyRows = ExecutionLimits::targetVerifyRows,
-                       .denseHistoryTokens = layout.indexerTokens()};
+                       .denseHistoryTokens = layout.indexerTokens(),
+                       .cacheRows = cacheRows};
 }
 
 } // namespace
