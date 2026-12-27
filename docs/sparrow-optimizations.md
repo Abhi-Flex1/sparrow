@@ -107,6 +107,6 @@ All engine changes are exported cleanly in [patches/sparrow-1.9.2.patch](../patc
 - **PM1 (`SPLASH_COPY_TRACK`) change-tracking copy-drafting & PM3 (`SPLASH_LAYER_TOPK`) optional per-layer decode Top-K**: Inspired by [0xbyt4/permalloy](https://github.com/0xbyt4/permalloy) (MIT)
 - **Stage B3 (`SPLASH_PREFILL_SWAP`) & decode prefetch / per-layer miss analysis**: Inspired by [IPADS-SAI/Mobiinfer-Android](https://github.com/IPADS-SAI/Mobiinfer-Android) ([PR #92](https://github.com/IPADS-SAI/Mobiinfer-Android/pull/92))
 - **Stage B2 memory reservation audit & bit-exactness discipline**: Inspired by [Layr-Labs/mlxfast-qwen4-35b-a3b-engine](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine) (Yukon Qwen4-35B-A3B benchmark community)
-- **Cache-aware MoE decode routing (`SPLASH_CACHE_DELTA`)**: Inspired by `sushi` (`--expert-cache-bias`)
+- **Cache-aware MoE decode routing (`SPLASH_CACHE_DELTA`)**: Inspired by [beamivalice/sushi](https://github.com/beamivalice/sushi) (`--expert-cache-bias`)
 - **Cache eviction / speculative verify & rollback audit**: Informed by [erfanzar/inferrax](https://github.com/erfanzar/inferrax)
 - **Web UI design**: Inspired by Strata
