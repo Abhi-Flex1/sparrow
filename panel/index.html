@@ -181,10 +181,22 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
 .copy { font-family: var(--mono); font-size: 13.5px; }
 .copy button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 2px 6px; vertical-align: -2px; }
 .lead { color: var(--muted); font-size: 14.5px; margin: 10px 0 0; }
-.setrow { display: grid; grid-template-columns: 1fr 390px; gap: 24px; align-items: center; padding: 10px 0; }
-@media (max-width: 820px) { .setrow { grid-template-columns: 1fr; gap: 8px; } }
+.setrow { display: grid; grid-template-columns: 1fr 460px; gap: 24px; align-items: center; padding: 10px 0; }
+@media (max-width: 900px) { .setrow { grid-template-columns: 1fr; gap: 8px; } }
 .setrow .d { font-size: 13.5px; } .setrow code { display: inline-block; font: 12px var(--mono); color: var(--muted); margin-top: 2px; }
 .setrow .ctl { display: flex; gap: 8px; align-items: center; }
+.btn.sm { height: 36px; padding: 0 11px; font-size: 12.5px; gap: 5px; flex: none; white-space: nowrap; }
+.pick-note { font-size: 12px; margin-top: 4px; color: var(--accent); line-height: 1.45; }
+.pick-note.warn { color: var(--warn); }
+.guide-box { margin: 8px 0 12px; padding: 13px 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); font-size: 12.8px; line-height: 1.6; }
+.guide-box summary { cursor: pointer; font-weight: 600; color: var(--text); user-select: none; }
+.guide-box a { color: var(--accent); text-decoration: none; font-family: var(--mono); font-size: 12.3px; }
+.guide-box a:hover { text-decoration: underline; }
+.guide-box ul { margin: 8px 0 10px; padding-left: 18px; }
+.guide-box li { margin: 4px 0; }
+.guide-box pre { margin: 8px 0 6px; padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line2); font: 11.8px/1.5 var(--mono); overflow-x: auto; color: var(--text); }
+.guide-fill { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 7px; padding: 1px 7px; font-size: 11.5px; cursor: pointer; margin-left: 6px; }
+.guide-fill:hover { border-color: var(--accent); color: var(--accent); }
 .card .head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .card .head .hint { font-size: 12.5px; }
 .actions { display: flex; gap: 10px; align-items: center; margin-top: 14px; }
@@ -216,6 +228,8 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></symbol>
   <symbol id="i-disk" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15h.01M11 15h6"/></symbol>
   <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></symbol>
 </svg>
 
 <header class="top">
@@ -326,10 +340,14 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
     <form id="cfgForm" onsubmit="return false">
       <div class="setrow"><div class="d"><span data-t="cfg_model">Model ID (Hugging Face or display name)</span><br><code>--model</code></div>
         <div class="ctl"><input class="input" name="model" id="cModel" placeholder="unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS"></div></div>
-      <div class="setrow"><div class="d"><span data-t="cfg_model_dir">Local GGUF file or model directory (optional)</span><br><code>--model-dir</code></div>
-        <div class="ctl"><input class="input" name="model_dir" id="cModelDir" placeholder="Blank = download / reuse HF cache"></div></div>
-      <div class="setrow"><div class="d"><span data-t="cfg_draft">Local DFlash2 draft model (optional)</span><br><code>--draft-model</code></div>
-        <div class="ctl"><input class="input" name="draft_model" id="cDraft" placeholder="Blank = auto-select matching draft"></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_model_dir">Local GGUF file or model directory (optional)</span><br><code>--model-dir</code><div class="pick-note" id="modelDirNote"></div></div>
+        <div class="ctl"><input class="input" name="model_dir" id="cModelDir" placeholder="Blank = download / reuse HF cache"><button type="button" class="btn sm" id="pickModelDir" title="Choose folder"><svg class="i"><use href="#i-folder"/></svg><span data-t="pick_folder">Folder</span></button><button type="button" class="btn sm" id="pickModelFile" title="Choose .gguf file"><svg class="i"><use href="#i-file"/></svg><span data-t="pick_file">File</span></button></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_draft">Local DFlash2 draft model (optional)</span><br><code>--draft-model</code><div class="pick-note" id="draftNote"></div></div>
+        <div class="ctl"><input class="input" name="draft_model" id="cDraft" placeholder="Blank = auto-select matching draft"><button type="button" class="btn sm" id="pickDraftDir" title="Choose DFlash2 folder"><svg class="i"><use href="#i-folder"/></svg><span data-t="pick_folder">Folder</span></button></div></div>
+      <details class="guide-box" id="modelGuide" open>
+        <summary data-t="guide_title">Recommended Hugging Face models &amp; local folder layout</summary>
+        <div id="modelGuideBody"></div>
+      </details>
       <div class="setrow"><div class="d"><span data-t="cfg_delta">Cache-aware routing bias δ: prefers experts already resident in RAM during decode (0 = exact routing, 0.3 recommended)</span><br><code>SPLASH_CACHE_DELTA</code>
           <details class="hint" style="margin-top:4px"><summary data-t="delta_more">How δ works</summary>
             <p style="margin:6px 0" data-t="delta_p1">Each token routes 8 of 256 experts per layer. On a 16GB Mac, ~25.8% of experts stay resident in unified memory and the rest stream from SSD.</p>
@@ -348,8 +366,8 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
         <div class="ctl"><input class="input" name="context" id="cContext" list="ctxList"><datalist id="ctxList"></datalist></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_vision">Vision input (off saves ~860 MiB for more resident experts)</span><br><code>--language-only / --mmproj</code></div>
         <div class="ctl"><select class="input" name="vision" id="cVision"><option value="0" data-t="vis_off">Off (text-only, recommended)</option><option value="1" data-t="vis_on">On (enable vision)</option></select></div></div>
-      <div class="setrow" id="mmprojRow"><div class="d"><span data-t="cfg_mmproj">Local mmproj GGUF path (optional when Vision is on)</span><br><code>--mmproj</code></div>
-        <div class="ctl"><input class="input" name="mmproj" id="cMmproj" placeholder="Optional path to mmproj-*.gguf"></div></div>
+      <div class="setrow" id="mmprojRow"><div class="d"><span data-t="cfg_mmproj">Local mmproj GGUF path (optional when Vision is on)</span><br><code>--mmproj</code><div class="pick-note" id="mmprojNote"></div></div>
+        <div class="ctl"><input class="input" name="mmproj" id="cMmproj" placeholder="Optional path to mmproj-*.gguf"><button type="button" class="btn sm" id="pickMmprojFile"><svg class="i"><use href="#i-file"/></svg><span data-t="pick_file">File</span></button></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_port">API server port</span><br><code>--port</code></div>
         <div class="ctl"><input class="input" name="port" id="cPort" inputmode="numeric"></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_effort">Default reasoning effort</span><br><code>--default-reasoning-effort</code></div>
@@ -434,10 +452,28 @@ const I18N = {
     cfg_model: "Model ID (Hugging Face repo:variant or display name)",
     cfg_model_dir: "Local GGUF file or model directory (optional)",
     cfg_draft: "Local DFlash2 draft model (optional)",
+    pick_folder: "Folder", pick_file: "File", picking: "Opening Finder...",
+    guide_title: "Recommended Hugging Face models & local folder layout",
+    guide_html: `
+      <ul>
+        <li><b>Recommended 16GB Main Model (fastest tested):</b> <a href="https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF" target="_blank">AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF</a> — download <b><code>AD-IQ2_XS</code></b> (~22.6 GiB, both shards <code>00001-of-00002.gguf</code> &amp; <code>00002-of-00002.gguf</code>).<button type="button" class="guide-fill" data-fill-model="AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF">Use ID</button></li>
+        <li><b>Standard GGUF (auto-download if local path is blank):</b> <a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">unsloth/Qwen4-35B-A3B-GGUF</a> (<code>IQ2_XS</code> / <code>UD-Q4_K_M</code>).<button type="button" class="guide-fill" data-fill-model="unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS">Use ID</button></li>
+        <li><b>DFlash2 Speculative Draft (required for top speed):</b> <a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2" target="_blank">incoai/Qwen4-35B-A3B-DFlash2</a> (~754 MiB; auto-fetched when <code>--draft-model</code> is blank).</li>
+      </ul>
+      <div class="hint" style="margin-bottom:4px">Expected local directory layout (clicking <b>Folder</b> on <code>--model-dir</code> automatically detects shard <code>00001</code>):</div>
+      <pre>Qwen4-35B/
+├── gguf-iq2xs/                                           ← --model-dir (pick folder or shard 1)
+│   ├── Qwen4-35B-A3B-...-AD-IQ2_XS-00001-of-00002.gguf   (shard 1, required)
+│   ├── Qwen4-35B-A3B-...-AD-IQ2_XS-00002-of-00002.gguf   (shard 2, keep in same folder)
+│   └── mmproj-Qwen4-35B-A3B-BF16.gguf                    (optional, only if Vision is On)
+└── dflash2-draft/                                        ← --draft-model (pick this folder)
+    ├── config.json
+    └── model.safetensors</pre>
+      <div class="hint">Tip: When loading local GGUF via <code>--model-dir</code>, keep <code>--model</code> as a valid <code>owner/repo</code> ID (e.g. <code>AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF</code>).</div>`,
     cfg_delta: "Cache-aware routing bias δ: prefers resident experts during decode (0 = exact, 0.3 recommended)",
     delta_more: "How δ works",
-    delta_p1: "Each token routes 8 of 256 experts per layer. On a 16GB Mac, ~25.8% of experts stay resident in unified memory and the rest stream from SSD.",
-    delta_p2: "δ adds a small logit bonus only during top-8 selection for resident experts; selected weights remain unbiased. At δ=0.3 on 16GB M3, decode hits ~90% cache and ~27.5 tok/s while preserving quality.",
+    delta_p1: "Each token routes 8 of 256 experts per layer. With H1 thin-KV + Stage B3 on a 16GB Mac, ~33.2% of experts stay resident in unified memory and the rest stream from SSD.",
+    delta_p2: "δ adds a small logit bonus only during top-8 selection for resident experts; selected weights remain unbiased. At δ=0.3 on 16GB M3, decode hits ~93.6% cache and ~28–33 tok/s @ 16K while preserving 100-problem benchmark accuracy (90/100 vs 90/100).",
     cfg_swap: "Prefill↔Decode memory swap (Stage B3): loans idle prefill scratch to decode expert cache with zero extra peak RAM",
     cfg_thin_kv: "Lossless thin-KV NVMe spill (H1): spills cold KV (>32K) to NVMe, freeing ~750 MiB for more resident experts and unlocking 256K context",
     cfg_pcache: "Persistent cold sessions (H2): keep SSD prefix & KV cache across restarts for ~1s long-context resume",
@@ -523,10 +559,28 @@ const I18N = {
     cfg_model: "模型名（Hugging Face repo:variant 或展示名）",
     cfg_model_dir: "本地 GGUF 文件或模型目录（可选）",
     cfg_draft: "本地 DFlash2 草稿模型（可选）",
+    pick_folder: "选文件夹", pick_file: "选文件", picking: "正在打开访达…",
+    guide_title: "推荐 Hugging Face 模型与本地目录结构说明",
+    guide_html: `
+      <ul>
+        <li><b>16GB Mac 实测最推荐主模型：</b><a href="https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF" target="_blank">AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF</a> — 下载 <b><code>AD-IQ2_XS</code></b>（约 22.6 GiB，需下载同一行的 2 个分片 <code>00001-of-00002.gguf</code> 和 <code>00002-of-00002.gguf</code>）。<button type="button" class="guide-fill" data-fill-model="AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF">填入模型名</button></li>
+        <li><b>标准 GGUF 备选（留空本地路径可自动下载）：</b><a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">unsloth/Qwen4-35B-A3B-GGUF</a>（如 <code>IQ2_XS</code> / <code>UD-Q4_K_M</code>）。<button type="button" class="guide-fill" data-fill-model="unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS">填入模型名</button></li>
+        <li><b>DFlash2 推测解码草稿模型（提速必备）：</b><a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2" target="_blank">incoai/Qwen4-35B-A3B-DFlash2</a>（约 754 MiB；留空 <code>--draft-model</code> 时引擎会自动拉取）。</li>
+      </ul>
+      <div class="hint" style="margin-bottom:4px">推荐本地目录结构（点「选文件夹」选中 <code>gguf-iq2xs/</code> 时会自动定位 <code>00001</code> 分片）：</div>
+      <pre>Qwen4-35B/
+├── gguf-iq2xs/                                           ← --model-dir（选此文件夹或分片 1）
+│   ├── Qwen4-35B-A3B-...-AD-IQ2_XS-00001-of-00002.gguf   (分片 1，必选)
+│   ├── Qwen4-35B-A3B-...-AD-IQ2_XS-00002-of-00002.gguf   (分片 2，须放同一目录)
+│   └── mmproj-Qwen4-35B-A3B-BF16.gguf                    (可选，仅开启视觉时需要)
+└── dflash2-draft/                                        ← --draft-model（选此文件夹）
+    ├── config.json
+    └── model.safetensors</pre>
+      <div class="hint">提示：指定本地 <code>--model-dir</code> 时，上方的 <code>--model</code> 仍需填写合法的 <code>owner/repo</code> 格式（例如 <code>AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF</code>）；两个本地路径都留空时会自动从 HF 下载/复用缓存。</div>`,
     cfg_delta: "缓存优先路由偏置 δ：decode 时偏向已在内存中的专家（0 = 原版精确，推荐 0.3）",
     delta_more: "δ 原理说明",
-    delta_p1: "每生成一个 token，每层要从 256 个专家中挑 8 个。16GB Mac 上约 25.8% 的专家常驻内存，其余从 SSD 流式读取。",
-    delta_p2: "δ 仅在选 Top-8 时给常驻专家加小幅 logit 偏置，选中后权重仍按原分数计算。16GB M3 上 δ=0.3 时命中率约 90%、速度达 ~27.5 tok/s 且质量保持良好。",
+    delta_p1: "每生成一个 token，每层要从 256 个专家中挑 8 个。16GB Mac 开启 H1+B3 后约 33.2% 的专家常驻内存，其余从 SSD 流式读取。",
+    delta_p2: "δ 仅在选 Top-8 时给常驻专家加小幅 logit 偏置，选中后权重仍按原分数计算。16GB M3 上 δ=0.3 时命中率达 ~93.6%、16K 速度达 ~28–33 tok/s，100 题智商基准与精确路由完全打平（90/100 vs 90/100）。",
     cfg_swap: "Prefill↔Decode 内存复用（阶段 B3）：decode 时将闲置 prefill 暂存区 1:1 借给专家缓存，零额外峰值内存",
     cfg_thin_kv: "无损超薄 KV 落盘（H1）：>32K 时冷 KV 落盘 NVMe，再抠出 ~750 MiB 给常驻专家，并解锁 256K 上下文",
     cfg_pcache: "持久化冷会话（H2）：重启或卸载引擎后保留 SSD 前缀与 KV 缓存，下次约 1 秒秒级续聊长文档",
@@ -579,6 +633,7 @@ function applyLang() {
   $("effBody").innerHTML = T("eff_rows").map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("");
   $("attHead").innerHTML = T("att_cols").map(c => `<th>${esc(c)}</th>`).join("");
   $("credits").innerHTML = T("credits");
+  if ($("modelGuideBody")) $("modelGuideBody").innerHTML = T("guide_html");
   syncDrawer();
   setSending(!!ctrl);
   render();
@@ -910,6 +965,39 @@ $("deltaSeg").onclick = e => { const b = e.target.closest("button"); if (!b) ret
 $("cDelta").addEventListener("input", () => syncDeltaSeg());
 $("memSeg").onclick = e => { const b = e.target.closest("button"); if (!b) return; memMode = b.dataset.v; cfgDirty = true; syncMemSeg(); };
 $("cVision").addEventListener("change", () => { cfgDirty = true; syncVisionRow(); });
+async function pickPath(kind, inputId, noteId, btnId) {
+  const btn = $(btnId), input = $(inputId), note = noteId ? $(noteId) : null;
+  if (btn) btn.disabled = true;
+  toast(T("picking"));
+  try {
+    const r = await post("/api/pick-path", {kind, initial: input.value.trim()});
+    if (r.cancelled) return;
+    if (!r.ok) { toast(r.message || "Failed"); return; }
+    input.value = r.path || "";
+    cfgDirty = true;
+    if (note) {
+      const msg = lang === "zh" ? (r.summary_zh || r.summary_en || "") : (r.summary_en || r.summary_zh || "");
+      note.textContent = msg ? (r.warn ? "⚠ " : "✓ ") + msg : "";
+      note.className = "pick-note" + (r.warn ? " warn" : "");
+    }
+    if (kind === "model_dir" && r.mmproj && !$("cMmproj").value.trim()) {
+      $("cMmproj").value = r.mmproj;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+$("pickModelDir").onclick = () => pickPath("model_dir", "cModelDir", "modelDirNote", "pickModelDir");
+$("pickModelFile").onclick = () => pickPath("model_file", "cModelDir", "modelDirNote", "pickModelFile");
+$("pickDraftDir").onclick = () => pickPath("draft_dir", "cDraft", "draftNote", "pickDraftDir");
+$("pickMmprojFile").onclick = () => pickPath("mmproj_file", "cMmproj", "mmprojNote", "pickMmprojFile");
+document.addEventListener("click", e => {
+  const f = e.target.closest("[data-fill-model]");
+  if (!f) return;
+  $("cModel").value = f.dataset.fillModel;
+  cfgDirty = true;
+  toast(lang === "zh" ? "已填入模型 ID" : "Model ID filled");
+});
 function syncMemSeg() { document.querySelectorAll("#memSeg button").forEach(b => b.classList.toggle("on", b.dataset.v === memMode)); $("cManual").disabled = memMode === "auto"; }
 function syncDeltaSeg() { const v = Number($("cDelta").value); document.querySelectorAll("#deltaSeg button").forEach(b => b.classList.toggle("on", Number(b.dataset.v) === v)); }
 function syncVisionRow() { $("mmprojRow").style.display = $("cVision").value === "1" ? "" : "none"; }

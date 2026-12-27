@@ -282,6 +282,130 @@ def expand_path(value):
     return str(Path(value).expanduser()) if value else ""
 
 
+def _applescript_str(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def inspect_picked_path(kind, raw_path):
+    p = Path(raw_path).expanduser()
+    out = {"ok": True, "path": str(p), "warn": False, "summary_en": "", "summary_zh": "", "mmproj": ""}
+    if kind in ("model_dir", "model_file"):
+        folder = p if p.is_dir() else p.parent
+        mmprojs = sorted(f for f in folder.glob("*.gguf") if "mmproj" in f.name.lower())
+        if mmprojs:
+            out["mmproj"] = str(mmprojs[0])
+        if p.is_dir():
+            ggufs = sorted(f for f in p.glob("*.gguf") if "mmproj" not in f.name.lower())
+            if ggufs:
+                shard1 = [f for f in ggufs if re.search(r"-00001-of-\d+\.gguf$", f.name, re.I)]
+                if len(shard1) == 1:
+                    chosen = shard1[0]
+                    m = re.search(r"-00001-of-(\d+)\.gguf$", chosen.name, re.I)
+                    expected = int(m.group(1)) if m else 1
+                    prefix = chosen.name[:m.start()] if m else chosen.stem
+                    found = len([f for f in ggufs if f.name.startswith(prefix)])
+                    out["path"] = str(chosen)
+                    mm_en = " + mmproj" if mmprojs else ""
+                    mm_zh = " + mmproj" if mmprojs else ""
+                    if found >= expected:
+                        out["summary_en"] = f"Detected {found}/{expected}-shard GGUF{mm_en} (auto-selected shard 1)"
+                        out["summary_zh"] = f"已检测到 {found}/{expected} 分片 GGUF{mm_zh}（已自动定位分片 1）"
+                    else:
+                        out["warn"] = True
+                        out["summary_en"] = f"Found shard 1, but only {found}/{expected} shards present in this folder"
+                        out["summary_zh"] = f"找到分片 1，但目录中仅有 {found}/{expected} 个分片，请确认分片完整"
+                elif len(ggufs) == 1:
+                    out["path"] = str(ggufs[0])
+                    out["summary_en"] = f"Detected single GGUF file: {ggufs[0].name}"
+                    out["summary_zh"] = f"已检测到单个 GGUF 模型：{ggufs[0].name}"
+                else:
+                    out["warn"] = True
+                    out["summary_en"] = f"Found {len(ggufs)} GGUF files in folder — use 'File' to pick the exact 00001.gguf shard"
+                    out["summary_zh"] = f"目录内有 {len(ggufs)} 个 GGUF 文件，建议点「选文件」精确选中 00001 分片"
+            elif (p / "config.json").exists() and list(p.glob("*.safetensors")):
+                out["summary_en"] = "Detected safetensors model directory (config.json + weights)"
+                out["summary_zh"] = "已检测到 Safetensors 模型目录（config.json + 权重）"
+            else:
+                out["warn"] = True
+                out["summary_en"] = "No .gguf or safetensors weights found directly in this folder"
+                out["summary_zh"] = "该文件夹根目录未检测到 .gguf 或 safetensors 权重文件"
+        else:
+            m = re.search(r"-(\d+)-of-(\d+)\.gguf$", p.name, re.I)
+            if m:
+                idx, total = int(m.group(1)), int(m.group(2))
+                prefix = p.name[:m.start()]
+                siblings = [f for f in p.parent.glob("*.gguf") if f.name.startswith(prefix)]
+                if idx != 1:
+                    s1 = p.parent / f"{prefix}-00001-of-{m.group(2)}.gguf"
+                    if s1.exists():
+                        out["path"] = str(s1)
+                if len(siblings) >= total:
+                    out["summary_en"] = f"Verified {len(siblings)}/{total}-shard GGUF set"
+                    out["summary_zh"] = f"已校验 {len(siblings)}/{total} 分片 GGUF 完整"
+                else:
+                    out["warn"] = True
+                    out["summary_en"] = f"Only {len(siblings)}/{total} GGUF shards found in the same folder"
+                    out["summary_zh"] = f"同目录仅找到 {len(siblings)}/{total} 个分片，请确认所有分片已下载"
+            else:
+                out["summary_en"] = f"Selected GGUF file: {p.name}"
+                out["summary_zh"] = f"已选择 GGUF 文件：{p.name}"
+    elif kind == "draft_dir":
+        has_cfg = (p / "config.json").exists()
+        has_wt = bool(list(p.glob("*.safetensors")) or list(p.glob("*.gguf")))
+        if has_cfg and has_wt:
+            out["summary_en"] = "Verified DFlash2 draft directory (config.json + weights)"
+            out["summary_zh"] = "已校验 DFlash2 草稿目录（config.json + 权重文件）"
+        else:
+            out["warn"] = True
+            out["summary_en"] = "Missing config.json or model.safetensors in this folder"
+            out["summary_zh"] = "该目录缺少 config.json 或 model.safetensors，请确认选择了正确的 DFlash2 目录"
+    elif kind == "mmproj_file":
+        out["summary_en"] = f"Selected mmproj: {p.name}"
+        out["summary_zh"] = f"已选择视觉投影文件：{p.name}"
+    return out
+
+
+def pick_native_path(kind, initial=""):
+    if sys.platform != "darwin":
+        return {"ok": False, "message": "Native folder picker is only supported on macOS."}
+    prompts = {
+        "model_dir": "Select local model folder (containing .gguf shards or safetensors)",
+        "model_file": "Select local .gguf model file (shard 00001 for split GGUF)",
+        "draft_dir": "Select local DFlash2 draft model folder (containing config.json & model.safetensors)",
+        "mmproj_file": "Select local mmproj-*.gguf file for vision",
+    }
+    if kind not in prompts:
+        return {"ok": False, "message": "Unknown picker kind."}
+    loc_clause = ""
+    if initial:
+        ip = Path(initial).expanduser()
+        if ip.is_file():
+            ip = ip.parent
+        if ip.is_dir():
+            loc_clause = f" default location (POSIX file {_applescript_str(str(ip))})"
+    if kind in ("model_dir", "draft_dir"):
+        cmd_body = f"choose folder with prompt {_applescript_str(prompts[kind])}{loc_clause}"
+    else:
+        cmd_body = f'choose file of type {{"gguf"}} with prompt {_applescript_str(prompts[kind])}{loc_clause}'
+    script = f"POSIX path of ({cmd_body})"
+    try:
+        r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "cancelled": True, "message": "Picker timed out."}
+    except Exception as e:
+        return {"ok": False, "message": f"Cannot open Finder picker: {e}"}
+    if r.returncode != 0:
+        if "-128" in (r.stderr or "") or "User canceled" in (r.stderr or ""):
+            return {"ok": True, "cancelled": True}
+        return {"ok": False, "message": (r.stderr or "Finder picker failed").strip()}
+    chosen = (r.stdout or "").strip()
+    if chosen.endswith("/") and len(chosen) > 1:
+        chosen = chosen.rstrip("/")
+    if not chosen:
+        return {"ok": True, "cancelled": True}
+    return inspect_picked_path(kind, chosen)
+
+
 def load_worker(cfg):
     for budget in budgets(cfg):
         with lock:
@@ -625,6 +749,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, {"ok": False, "message": "invalid JSON"})
         if self.path == "/api/chat":
             return self.proxy_chat(body)
+        if self.path == "/api/pick-path":
+            res = pick_native_path(body.get("kind", ""), body.get("initial", ""))
+            return self.send(200 if res.get("ok") else 400, res)
         if self.path in ("/api/load", "/api/reload", "/api/settings"):
             cfg = {**load_settings(), **{k: body[k] for k in DEFAULTS if k in body}}
             try:
