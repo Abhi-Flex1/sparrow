@@ -419,7 +419,8 @@ struct MoE final {
                         const QuantizedSegment &sharedScalarGate, const metal::MetalBuffer &selectionBias,
                         const metal::MetalBuffer &scores,
                         const metal::MetalBuffer &selected, const metal::MetalBuffer &routingWeights, uint32_t rows,
-                        MoeShape shape, FloatPlan routerPlan, const metal::MetalBuffer *slotTable = nullptr);
+                        MoeShape shape, FloatPlan routerPlan, const metal::MetalBuffer *slotTable = nullptr,
+                        uint32_t layerIndex = 0xFFFFFFFFu);
   // Repacks job j's projection z, whose plane s is at byte sources[(3j + z) * params.source_planes + s] of
   // `staging`, into slot slots[j]. The host step before it writes sources, slots and grid.
   static void addExpertLoad(metal::CommandGraph &graph, const metal::MetalBuffer &staging,

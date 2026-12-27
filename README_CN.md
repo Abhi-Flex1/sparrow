@@ -108,9 +108,11 @@ Sparrow 在 Splash 1.9.2 原生 Metal 4 算子、DFlash2 推测解码与 SSD 流
    将前缀与 KV 状态持久化保存在 SSD 缓存目录中，引擎卸载或电脑重启后再次打开 16K–96K 长文档/代码库会话，首字延迟从近 50 秒骤降至 **~1.0 秒**（提速 48 倍）。
 4. **闲置 Spill 预留回收至 100% 常驻下限（阶段 B2）**
    当关闭超薄 KV（`SPLASH_THIN_KV=0`）或 `--max-context ≤ 32K` 时，跳过不会触发的 KV spill 预留，将全部规划槽位锁定到 100% 常驻 floor，避免 16GB 机器在 macOS `warning` 内存压力下无法弹性扩容。
-5. **缓存优先 MoE 路由（`SPLASH_CACHE_DELTA=0.3`，`SPLASH_CACHE_PREDICT=1`）**
-   在 Metal MoE 路由核中，仅对已常驻内存的专家在 Top-8 排序时加上微小的 logit 偏置 `δ`，选中后的最终权重仍严格按原始分数计算（完全无偏，且不影响 Prefill）。`δ=0.3` 时命中率高达 **93.6%**，兼顾速度与 100 题零掉点质量；设为 `0` 即完全等价于原版精确路由。
-6. **SSD 流式并发调优与 16GB 校准 Strata 风格 Web 面板（`panel/`）**
+5. **变更感知复制推测草稿（`SPLASH_COPY_TRACK=2`，PM1 — 默认开启，100% 精确无损）**
+   受 `0xbyt4/permalloy`（`src/copy.zig`）启发，在 Splash 原生 `LookupIndex` 上叠加轻量 CPU 游标，在 64-token 窗口内跨过局部修改自动重新对齐原文，并自动记忆重复替换规则（`old → new`）。在代码重命名、修 Bug 重写与 Agent 场景下稳定提升 **+12%～+13% `tok/cycle`**（实测提速最高 **+8.2%**，**零额外内存**，经 `δ=0 / temp=0 / --verify-rows all` 验收 **100% 逐字符一致**）。
+6. **缓存优先 MoE 路由（`SPLASH_CACHE_DELTA=0.3`，`SPLASH_CACHE_PREDICT=1`）与可选逐层 Top-K 裁剪（`SPLASH_LAYER_TOPK`）**
+   在 Metal MoE 路由核中，仅对已常驻内存的专家在 Top-8 排序时加上微小的 logit 偏置 `δ`，选中后的最终权重仍严格按原始分数计算（完全无偏，且不影响 Prefill）。`δ=0.3` 时命中率高达 **93.6%**，兼顾速度与 100 题零掉点质量；设为 `0` 即完全等价于原版精确路由。此外提供**默认关闭**的可选极速开关 `SPLASH_LAYER_TOPK=6`（仅 Decode 阶段裁剪尾部 2 个低权重专家，可将短/中上下文推至 **46–55 tok/s** 并再砍 **−42%** SSD 读盘，适合闲聊/初稿草拟，严谨编程与推理建议保持默认 Top-8）。
+7. **SSD 流式并发调优与 16GB 校准 Strata 风格 Web 面板（`panel/`）**
    - 优化流式并发参数（`kCycleRows=16`、`kAheadReaders=8`、`kPrefillGroupChunks=2`、`SPLASH_AHEAD_CAP=1`）；
    - 按 macOS `reclaimable` 内存自动计算安全预算，提供实时内存/命中率/SSD 监控、流式思考对话页、深/浅色自动切换与 **英文 / 简体中文** 一键切换。
 
@@ -129,11 +131,11 @@ Sparrow 在 Splash 1.9.2 原生 Metal 4 算子、DFlash2 推测解码与 SSD 流
 
 ### 方式一：下载预编译 Release（推荐，无需 Xcode）
 
-1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `sparrow-v1.9.2-sparrow.2-macos-arm64.tar.gz`。
+1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `sparrow-v1.9.2-sparrow.3-macos-arm64.tar.gz`。
 2. 解压并移除 macOS 隔离标记（社区自签名构建）：
    ```bash
-   tar -xzf sparrow-v1.9.2-sparrow.2-macos-arm64.tar.gz
-   cd sparrow-v1.9.2-sparrow.2
+   tar -xzf sparrow-v1.9.2-sparrow.3-macos-arm64.tar.gz
+   cd sparrow-v1.9.2-sparrow.3
    xattr -dr com.apple.quarantine .
    ```
 3. 启动 Web 控制与聊天面板：
@@ -193,6 +195,8 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
 | `SPLASH_PREFILL_SWAP` | `1` | 阶段 B3：Prefill↔Decode 1:1 内存复用（设为 `0` 可关闭）。 |
 | `SPLASH_THIN_KV` | `1`（`>32K`） | H1 无损超薄 KV NVMe 溢出（`0` = 强制全常驻 KV，`1` = 强制开启，即使 `≤32K`）。 |
 | `SPLASH_THIN_KV_ROWS` | `6` | 开启 `SPLASH_THIN_KV` 时的热 KV 块缓存行数下限（`6` 约 `162 MiB`）。 |
+| `SPLASH_COPY_TRACK` | `2` | PM1 变更感知复制草稿（`0` = 原版前缀树，`1` = 跨修改重对齐，`2` = 重对齐 + 自动替换学习；100% 逐字无损）。 |
+| `SPLASH_LAYER_TOPK` | 未设置（`8`） | PM3 可选 Decode 逐层路由专家上限（如 `6` 或 `0-3:8,4-35:6,36-39:8`；有损极速档，日常闲聊可用，写代码/推理建议保持默认 Top-8）。 |
 | `SPLASH_AHEAD_CAP` | `1` | Decode 预读层数上限（`1` 在 16GB Mac 上速度最快、读盘最少）。 |
 | `SPLASH_LAYER_STATS` | `0` | 设为 `1` 可在退出时打印逐层 decode 专家命中统计。 |
 
@@ -224,6 +228,7 @@ Sparrow 完整保留 `incoai/splash` 的 Git 历史，并将所有引擎改动�
 
 - **[incoai/splash](https://github.com/incoai/splash)** *（Apache 2.0）* — 底层核心推理引擎、Metal 4 / MPP 算子、ARC 专家缓存淘汰、SSD 流式专家加载以及 [DFlash2](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) 推测解码框架。
 - **[ashhart/HKV (HorizonKV)](https://github.com/ashhart/HKV)** *（MIT）* — 启发了 **H1（`SPLASH_THIN_KV`）** 面向 `Qwen4-35B-A3B` 的 O(1) 超薄 GPU KV 溢出至 NVMe 思路（为 MoE 专家净腾出 ~750+ MiB 并解锁 256K 上下文），以及 **H2** 持久化冷会话（`--persistent-cache`）工作流。
+- **[0xbyt4/permalloy](https://github.com/0xbyt4/permalloy)** *（MIT）* — 启发了 **PM1（`SPLASH_COPY_TRACK`）** 变更感知与替换学习复制推测草稿（`src/copy.zig`），以及 **PM3（`SPLASH_LAYER_TOPK`）** 可选 Decode 逐层 MoE Top-K 裁剪（`PERMALLOY_LAYER_PICKS`）。
 - **[IPADS-SAI/Mobiinfer-Android](https://github.com/IPADS-SAI/Mobiinfer-Android)** — 启发了 **阶段 B3（`SPLASH_PREFILL_SWAP`）Prefill↔Decode 内存复用**（decode 阶段收回 prefill 专用缓冲扩容专家槽，参考 [PR #92](https://github.com/IPADS-SAI/Mobiinfer-Android/pull/92)），以及跨层预读带宽控制（`SPLASH_AHEAD_CAP`）与逐层未命中统计（`SPLASH_LAYER_STATS`）。
 - **[Layr-Labs/mlxfast-qwen4-35b-a3b-engine](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine)** *（Yukon Qwen4-35B-A3B 社区优化赛，如 [#1100](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1100)、[#1123](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1123)、[#1148](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1148)、[#1162](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1162) 等）* — 启发了大工作区内存复用、KV 预留审计（催生了 **阶段 B2** 闲置 spill 预留回收）以及严格的 `temperature=0` 逐位/逐字符一致性验收纪律。
 - **sushi（`--expert-cache-bias`）** — 启发了 **缓存优先 MoE 路由（`SPLASH_CACHE_DELTA` / `SPLASH_CACHE_PREDICT`）**，在 decode 选 Top-8 专家时略微偏向已常驻内存的专家，同时保持选中专家权重完全无偏。

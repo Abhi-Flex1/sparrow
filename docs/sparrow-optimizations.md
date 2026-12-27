@@ -90,7 +90,12 @@ All engine changes are exported cleanly in [patches/sparrow-1.9.2.patch](../patc
 
 - Combined 100-problem score: **90/100 vs. 90/100** (manually audited; **88/100 vs. 88/100** auto-graded) — confirming virtually zero capability loss at `δ=0.3` while achieving **37.2–38.2 tok/s** on short/medium prompts and saving **1.43 TB** of SSD reads across 100 requests.
 
+### PM1 (`SPLASH_COPY_TRACK=2`, Default ON) & PM3 (`SPLASH_LAYER_TOPK`, Optional)
+- **PM1 (Change-Tracking Copy-Drafting, 100% Bit-Exact)**: Ports `0xbyt4/permalloy`'s `CopyTrack` cursor (`src/copy.zig`) into `LookupIndex` (`LookupProposals.hpp/.cpp`, decode-only zero prefill overhead). Verified **100% character-identical** at `δ=0, temp=0, --verify-rows all` (756/756 chars). On code-editing workloads (`rename_file` / `bugfix_rewrite`), lifts speculative throughput by **+12.0% to +13.3% `tok/cycle`** (`9.2 → 10.3` and `10.15 → 11.5 tok/cycle`, up to **+8.2%** faster decode) with zero regression on non-copying code.
+- **PM3 (Optional Decode-Only Per-Layer Top-K Pruning, Default OFF)**: Implemented with zero buffer stride changes in `moe.metal` + `MoE.cpp` via `0xFFFFFFFFu` sentinel slots (`ExpertStore` and `moe_combine` automatically skip pruned slots; prefill stays full Top-8). On the full 100-problem `HumanEval-60 + MATH-500-40` audit (`SPLASH_LAYER_TOPK=6`, `δ=0.3`, H1+B3), `Top-6` reached **54.6 tok/s** on HumanEval and **46.1 tok/s** on MATH-500 (**96.95%** expert hit rate, **309.7 GB** total SSD read = **−42.4%** vs Top-8 `δ=0.3`, `work_ms` **80.0 s** = **−50.7%**), but scored **85/100 auto / 86/100 audited** vs **88/100 auto / 90/100 audited** for Top-8 (`HumanEval-60` `50/60` vs `53/60` with occasional syntax glitches). Therefore `SPLASH_LAYER_TOPK` is kept **off by default** as an opt-in turbo knob for casual chat/drafting.
+
 ### Things Tested and Intentionally Kept Off / Native
+- **Guarded lenient/bend sampling (`SPLASH_DRAFT_BEND`, PM2)**: Tested `B=2.0/4.0` with `top1_prob < 0.7` and repeat guards at `temp=0.8`; because Splash's DFlash2 already uses a multi-branch verify tree with shared Gumbel-max coupling, `tok/cycle` moved `<2%` (`2.0–2.3` vs `2.1–2.3`). Not merged.
 - **`--expert-file-cache on`**: Slower on 16GB Macs with active swap (`22.99` vs `27.56 tok/s`); keep off.
 - **Prefill GPU/SSD overlap tuning** *(audited against `erfanzar/inferrax`)*: Prefill GPU active time is already 99.6% of wall time (`work_ms` < 10%); keep native.
 - **Speculative verify width (`CostLine::choose`) & deferred rollback** *(audited against `erfanzar/inferrax` and `Layr-Labs/mlxfast-qwen4-35b-a3b-engine`)*: Splash's native cost model automatically widens `rows/cyc` once B3 lowers `work_ms`, and Splash already implements deferred rollback via parity-swapped GDN cells; keep native.
@@ -99,6 +104,7 @@ All engine changes are exported cleanly in [patches/sparrow-1.9.2.patch](../patc
 
 - **Core engine**: [incoai/splash](https://github.com/incoai/splash) (Apache-2.0)
 - **H1 (`SPLASH_THIN_KV`) thin-KV NVMe spilling & H2 persistent cold sessions**: Inspired by [ashhart/HKV (HorizonKV)](https://github.com/ashhart/HKV) (MIT)
+- **PM1 (`SPLASH_COPY_TRACK`) change-tracking copy-drafting & PM3 (`SPLASH_LAYER_TOPK`) optional per-layer decode Top-K**: Inspired by [0xbyt4/permalloy](https://github.com/0xbyt4/permalloy) (MIT)
 - **Stage B3 (`SPLASH_PREFILL_SWAP`) & decode prefetch / per-layer miss analysis**: Inspired by [IPADS-SAI/Mobiinfer-Android](https://github.com/IPADS-SAI/Mobiinfer-Android) ([PR #92](https://github.com/IPADS-SAI/Mobiinfer-Android/pull/92))
 - **Stage B2 memory reservation audit & bit-exactness discipline**: Inspired by [Layr-Labs/mlxfast-qwen4-35b-a3b-engine](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine) (Yukon Qwen4-35B-A3B benchmark community)
 - **Cache-aware MoE decode routing (`SPLASH_CACHE_DELTA`)**: Inspired by `sushi` (`--expert-cache-bias`)

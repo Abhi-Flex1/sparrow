@@ -422,7 +422,8 @@ void MoE::addRouting(metal::CommandGraph &graph, const MoeBuffers &buffers, cons
   if (lanes) requireBytes(buffers.laneRows, uint64_t{lanes} * sizeof(SplashLaneRows), "MoE lane rows");
   MoE::addRoutes(graph, buffers.input, weights.router, weights.sharedScalarGate, weights.selectionBias,
                  scratch.groupedInput, scratch.selectedExperts, scratch.routingWeights, rows, shape,
-                 plan.configuration().router, weights.stream ? &weights.slotTable : nullptr);
+                 plan.configuration().router, weights.stream ? &weights.slotTable : nullptr,
+                 weights.stream ? weights.streamBlock : 0xFFFFFFFFu);
   // The grouping writes the passes' grids too, of live tiles alone: threadgroups that return at once still cost time.
   // It puts a streamed block's absent experts last and copies the slot table into expertSlots.
   metal::BufferList grouping{scratch.selectedExperts, scratch.tileDescriptors, scratch.tileCount, scratch.groupedRoutes,
@@ -497,7 +498,7 @@ void MoE::addRoutes(metal::CommandGraph &graph, const metal::MetalBuffer &input,
                     const QuantizedSegment &sharedScalarGate, const metal::MetalBuffer &selectionBias,
                     const metal::MetalBuffer &scores, const metal::MetalBuffer &selected,
                     const metal::MetalBuffer &routingWeights, uint32_t rows, MoeShape shape, FloatPlan routerPlan,
-                    const metal::MetalBuffer *slotTable) {
+                    const metal::MetalBuffer *slotTable, uint32_t layerIndex) {
   // The select kernel of this width reads the fp32 scores in rows of as many expert slots.
   const uint32_t width = shape.routerWidth();
   addGgufFloat(graph, input, router, scores, rows, width, 0, FloatOutput::Float32, routerPlan);
@@ -515,10 +516,57 @@ void MoE::addRoutes(metal::CommandGraph &graph, const metal::MetalBuffer &input,
     if (const char *v = std::getenv("SPLASH_CACHE_BIAS")) return std::strtof(v, nullptr) / 10.0f;
     return 0.0f;
   }();
-  if (cacheBias > 0.0f && slotTable && rows <= 32 && shape.sharedGate && select == "moe_route_select_f32") {
+  // Sparrow (PM3, inspired by 0xbyt4/permalloy PERMALLOY_LAYER_PICKS):
+  // SPLASH_LAYER_TOPK="6" or "0-9:8,10-29:6,*:8" sets decode-only active Top-K per layer.
+  static const std::array<uint32_t, 128> layerTopK = [] {
+    std::array<uint32_t, 128> table{};
+    const char *spec = std::getenv("SPLASH_LAYER_TOPK");
+    if (!spec || !spec[0]) return table;
+    std::string_view sv(spec);
+    auto parseVal = [](std::string_view s) -> uint32_t {
+      uint32_t v = 0;
+      for (char c : s) {
+        if (c < '0' || c > '9') return 0;
+        v = v * 10 + static_cast<uint32_t>(c - '0');
+      }
+      return v;
+    };
+    while (!sv.empty()) {
+      const size_t comma = sv.find(',');
+      std::string_view item = comma == std::string_view::npos ? sv : sv.substr(0, comma);
+      sv = comma == std::string_view::npos ? std::string_view{} : sv.substr(comma + 1);
+      if (item.empty()) continue;
+      const size_t colon = item.find(':');
+      if (colon == std::string_view::npos) {
+        const uint32_t k = parseVal(item);
+        if (k > 0) for (uint32_t &e : table) if (e == 0) e = k;
+        continue;
+      }
+      std::string_view lhs = item.substr(0, colon);
+      const uint32_t k = parseVal(item.substr(colon + 1));
+      if (k == 0) continue;
+      if (lhs == "*") {
+        for (uint32_t &e : table) if (e == 0) e = k;
+      } else if (const size_t dash = lhs.find('-'); dash != std::string_view::npos) {
+        const uint32_t lo = parseVal(lhs.substr(0, dash));
+        const uint32_t hi = parseVal(lhs.substr(dash + 1));
+        for (uint32_t l = lo; l <= hi && l < table.size(); ++l) if (table[l] == 0) table[l] = k;
+      } else {
+        const uint32_t l = parseVal(lhs);
+        if (l < table.size() && table[l] == 0) table[l] = k;
+      }
+    }
+    return table;
+  }();
+  uint32_t activeTopK = shape.expertsPerToken;
+  if (rows <= 32 && layerIndex < layerTopK.size() && layerTopK[layerIndex] > 0)
+    activeTopK = std::clamp(layerTopK[layerIndex], 1u, shape.expertsPerToken);
+  const float effectiveBias = (cacheBias > 0.0f && slotTable) ? cacheBias : 0.0f;
+  if ((effectiveBias > 0.0f || activeTopK < shape.expertsPerToken) && rows <= 32 && shape.sharedGate &&
+      select == "moe_route_select_f32") {
     graph.add("moe_route_select_f32_cache",
-              {scores, input, sharedScalarGate.plane0, selected, routingWeights, *slotTable},
-              MoeCacheRouteParams{route, cacheBias}, {rows, 1, 1}, {width, 1, 1});
+              {scores, input, sharedScalarGate.plane0, selected, routingWeights, slotTable ? *slotTable : scores},
+              MoeCacheRouteParams{route, effectiveBias, activeTopK}, {rows, 1, 1}, {width, 1, 1});
     return;
   }
   metal::BufferList bindings{scores};

@@ -108,9 +108,11 @@ Sparrow builds directly on Splash 1.9.2's Metal 4 kernels, DFlash2 speculative d
    Keeps SSD prefix & KV cache across engine unloads and restarts so returning to a 16K–96K document or codebase resumes in **~1.0 s TTFT** (48× faster than re-prefilling).
 4. **Spill-Reserve Reclamation to Resident Floor (Stage B2)**
    When thin-KV spill is disabled (`SPLASH_THIN_KV=0`) or `--max-context ≤ 32K`, Sparrow skips unused KV spill reservations and locks **100% of planned expert slots into the resident floor** so macOS `warning` memory pressure never starves the expert cache.
-5. **Cache-Aware MoE Decode Routing (`SPLASH_CACHE_DELTA=0.3`, `SPLASH_CACHE_PREDICT=1`)**
-   In the Metal MoE routing kernel, experts already resident in unified memory receive a small logit tie-break bonus `δ` during top-8 selection while keeping final softmax/gating weights **100% unbiased** (prefill is untouched). At `δ=0.3`, decode expert hit rate reaches **93.6%**, slashing SSD reads without losing benchmark accuracy (`90/100` vs `90/100`). Set `δ=0` anytime for bit-exact upstream routing.
-6. **SSD-Streaming Tuning & 16GB-Calibrated Strata-Inspired Web UI (`panel/`)**
+5. **Change-Tracking Copy-Drafting (`SPLASH_COPY_TRACK=2`, PM1 — Default ON, 100% Bit-Exact)**
+   Inspired by `0xbyt4/permalloy` (`src/copy.zig`), Sparrow augments Splash's `LookupIndex` with a lightweight CPU cursor that bridges local edits across a 64-token window and learns repeated substitutions (`old → new`). On code-editing, global renaming, and bugfix-rewrite workloads, this lifts speculative throughput by **+12%–13% `tok/cycle`** (up to **+8.2%** faster decode, **zero extra RAM**, verified **100% character-identical** at `δ=0, temp=0, --verify-rows all`).
+6. **Cache-Aware MoE Decode Routing (`SPLASH_CACHE_DELTA=0.3`, `SPLASH_CACHE_PREDICT=1`) & Optional Per-Layer Top-K (`SPLASH_LAYER_TOPK`)**
+   In the Metal MoE routing kernel, experts already resident in unified memory receive a small logit tie-break bonus `δ` during top-8 selection while keeping final softmax/gating weights **100% unbiased** (prefill is untouched). At `δ=0.3`, decode expert hit rate reaches **93.6%**, slashing SSD reads without losing benchmark accuracy (`90/100` vs `90/100`). Set `δ=0` anytime for bit-exact upstream routing. For casual/drafting chat where maximum speed matters more than strict coding precision, optional `SPLASH_LAYER_TOPK=6` (off by default) trims the bottom-2 tail routed experts during decode only, reaching **46–55 tok/s** with **−42%** further SSD read savings (see 100-problem tradeoff in [docs/sparrow-optimizations.md](docs/sparrow-optimizations.md)).
+7. **SSD-Streaming Tuning & 16GB-Calibrated Strata-Inspired Web UI (`panel/`)**
    - Tuned cycle rows (`16`), read-ahead threads (`8`), prefill chunk grouping (`2`), and decode read-ahead cap (`1`).
    - Auto-sizes `--max-memory` from macOS `reclaimable` headroom with live RAM/hit-rate/SSD monitors, streaming reasoning Chat UI, Dark/Light theme, and **English / 简体中文** toggle (English default).
 
@@ -129,11 +131,11 @@ Sparrow builds directly on Splash 1.9.2's Metal 4 kernels, DFlash2 speculative d
 
 ### Option A: Prebuilt Release (Recommended — No Xcode Needed)
 
-1. Download `sparrow-v1.9.2-sparrow.2-macos-arm64.tar.gz` from [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases).
+1. Download `sparrow-v1.9.2-sparrow.3-macos-arm64.tar.gz` from [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases).
 2. Extract and remove macOS quarantine attribute (unsigned community build):
    ```bash
-   tar -xzf sparrow-v1.9.2-sparrow.2-macos-arm64.tar.gz
-   cd sparrow-v1.9.2-sparrow.2
+   tar -xzf sparrow-v1.9.2-sparrow.3-macos-arm64.tar.gz
+   cd sparrow-v1.9.2-sparrow.3
    xattr -dr com.apple.quarantine .
    ```
 3. Launch the Web Control & Chat Panel:
@@ -199,6 +201,8 @@ Connect any OpenAI- or Anthropic-compatible client (Claude Code, OpenCode, Codex
 | `SPLASH_PREFILL_SWAP` | `1` | Stage B3 prefill-scratch ↔ decode expert-cache 1:1 memory borrowing (`0` to disable). |
 | `SPLASH_THIN_KV` | `1` (`>32K`) | H1 lossless thin-KV NVMe spill (`0` to keep all KV resident, `1` to force on even `≤32K`). |
 | `SPLASH_THIN_KV_ROWS` | `6` | Hot KV block cache floor rows when `SPLASH_THIN_KV` is active (`6` ≈ `162 MiB`). |
+| `SPLASH_COPY_TRACK` | `2` | PM1 change-tracking copy-drafting (`0` = stock lookup, `1` = edit bridging, `2` = bridging + substitution learning; 100% bit-exact). |
+| `SPLASH_LAYER_TOPK` | unset (`8`) | PM3 optional decode-only per-layer routed experts cap (e.g. `6` or `0-3:8,4-35:6,36-39:8`; lossy speed mode, keep unset for coding/reasoning). |
 | `SPLASH_AHEAD_CAP` | `1` | Max decode read-ahead layers (`1` is fastest and lowest SSD wear on 16GB Macs). |
 | `SPLASH_LAYER_STATS` | `0` | Set to `1` to log per-layer decode expert miss/hit statistics on shutdown. |
 
@@ -233,6 +237,7 @@ Sparrow is licensed under the **[Apache License 2.0](LICENSE)** (see [NOTICE](NO
 
 - **[incoai/splash](https://github.com/incoai/splash)** *(Apache 2.0)* — The core inference engine, Metal 4 / MPP kernels, ARC `SlotRecycler`, SSD-streamed `ExpertStore`, and [DFlash2](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) speculative decoding integration.
 - **[ashhart/HKV (HorizonKV)](https://github.com/ashhart/HKV)** *(MIT)* — Inspired **H1 (`SPLASH_THIN_KV`)** compact O(1) GPU KV working-set spilling to NVMe for `Qwen4-35B-A3B` (reclaiming ~750+ MiB for MoE experts and unlocking 256K context) and **H2** persistent cold NVMe session workflows (`--persistent-cache`).
+- **[0xbyt4/permalloy](https://github.com/0xbyt4/permalloy)** *(MIT)* — Inspired **PM1 (`SPLASH_COPY_TRACK`)** change-tracking & substitution-learning copy-drafting (`src/copy.zig`) and **PM3 (`SPLASH_LAYER_TOPK`)** optional decode-only per-layer MoE Top-K pruning (`PERMALLOY_LAYER_PICKS`).
 - **[IPADS-SAI/Mobiinfer-Android](https://github.com/IPADS-SAI/Mobiinfer-Android)** — Inspired **Stage B3 (`SPLASH_PREFILL_SWAP`)** prefill↔decode memory borrowing (reclaiming prefill-only buffers for decode expert slots, inspired by [PR #92](https://github.com/IPADS-SAI/Mobiinfer-Android/pull/92)), as well as our cross-layer decode prefetch capping (`SPLASH_AHEAD_CAP`) and per-layer miss diagnostics (`SPLASH_LAYER_STATS`).
 - **[Layr-Labs/mlxfast-qwen4-35b-a3b-engine](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine)** *(Yukon Qwen4-35B-A3B benchmark community, e.g. [#1100](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1100), [#1123](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1123), [#1148](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1148), [#1162](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1162))* — Inspired workspace/scratch memory reuse, KV reservation auditing (leading to **Stage B2** spill-reserve reclamation), and strict `temperature=0` bit-exactness verification discipline.
 - **sushi (`--expert-cache-bias`)** — Inspired our **cache-aware MoE decode routing (`SPLASH_CACHE_DELTA` / `SPLASH_CACHE_PREDICT`)**, adding a small selection-time logit bonus for experts already resident in unified memory while keeping selected weights unbiased.

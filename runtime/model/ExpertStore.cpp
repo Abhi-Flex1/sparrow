@@ -1459,7 +1459,7 @@ void ExpertStore::addLoad(metal::CommandGraph &graph, std::span<const ops::MoeLo
                           uint64_t{impl.shape.experts} * sizeof(uint32_t));
     ops::MoE::addRoutes(graph, step.input, next.router, next.scalarGate, next.selectionBias, impl.predictionScores,
                         impl.predictionRoutes, impl.predictionWeights, rows, shape,
-                        parts.front().plan->configuration().router, cachePredict ? &nextSlots : nullptr);
+                        parts.front().plan->configuration().router, cachePredict ? &nextSlots : nullptr, block + 1);
   }
   // An idle GPU takes about as long to come back to full speed as a cycle's load lasts.
   const metal::HostStepGpu gpu = cycle ? metal::HostStepGpu::Awake : metal::HostStepGpu::Idle;

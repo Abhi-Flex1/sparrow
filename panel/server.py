@@ -27,7 +27,7 @@ sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 import memory  # noqa: E402
 
-SPARROW_VERSION = "1.9.2-sparrow.2"
+SPARROW_VERSION = "1.9.2-sparrow.3"
 RELEASE_FILE = ROOT / "release.json"
 if RELEASE_FILE.is_file():
     try:

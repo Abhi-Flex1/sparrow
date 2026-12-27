@@ -35,15 +35,16 @@ struct MoeBiasedRouteParams {
 static_assert(sizeof(MoeBiasedRouteParams) == 20,
               "biased MoE routing parameters are 20 bytes on both sides");
 
-// Sparrow (cache-aware routing): a decode step's routing whose selection
-// ranks the experts the slot table holds `bias` higher in logit.
+// Sparrow (cache-aware routing + PM3 per-layer decode Top-K pruning):
+// ranks resident experts `bias` higher in logit, and optionally selects only `active_top_k` <= route.top_k experts.
 struct MoeCacheRouteParams {
   MoeRouteParams route;
   float bias;
+  uint32_t active_top_k;
 };
 
-static_assert(sizeof(MoeCacheRouteParams) == 20,
-              "cache-aware MoE routing parameters are 20 bytes on both sides");
+static_assert(sizeof(MoeCacheRouteParams) == 24,
+              "cache-aware MoE routing parameters are 24 bytes on both sides");
 
 // At most tile_rows routes of one expert: grouped rows [first_row, first_row + rows). Ids from
 // `experts` on are slices of the shared expert.

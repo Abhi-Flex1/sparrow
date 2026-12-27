@@ -16,6 +16,12 @@ Major modifications made by Sparrow on top of Splash 1.9.2:
   disabled and --max-context fits in resident KV (Stage B2).
 - Cache-aware MoE decode routing (SPLASH_CACHE_DELTA / SPLASH_CACHE_PREDICT) in
   Metal kernels and host scheduling, keeping selected expert weights unbiased.
+- Change-tracking copy-drafting (PM1, SPLASH_COPY_TRACK=2 by default, inspired by
+  0xbyt4/permalloy src/copy.zig): bridges local edits across a 64-token window
+  and learns repeated substitutions on top of Splash's LookupIndex (100% bit-exact).
+- Optional decode-only per-layer MoE Top-K pruning (PM3, SPLASH_LAYER_TOPK, off by
+  default, inspired by 0xbyt4/permalloy PERMALLOY_LAYER_PICKS): allows reducing
+  active routed experts during decode while keeping prefill at full Top-8.
 - SSD-streaming concurrency and decode read-ahead tuning (kCycleRows=16,
   kAheadReaders=8, kPrefillGroupChunks=2, configurable SPLASH_AHEAD_CAP=1,
   SPLASH_LAYER_STATS=1).
