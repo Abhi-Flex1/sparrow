@@ -115,6 +115,45 @@ This folder stores the controlled, thermally-paced **full $2^3 = 8$ factorial ab
    - Under `δ=0.3` at `16K–32K` on a cool machine, `{2,3}` (resident KV) already achieves `90%–91%` expert hit rate (`7.9–8.2 GB` expert read) with **0 MB KV spill I/O**.
    - Adding H1 (`{2,3} → {1,2,3}`) still slashes expert SSD reads by another **−27% to −31%** (`8.2 → 6.0 GB`, `7.9 → 5.5 GB`, pushing hit rate to **95.2%!**), **gives a huge +22% speedup at ~0.7K (`34.86 → 42.53 tok/s`)** where KV isn't spilled yet, and **is the ONLY way to unlock 128K–256K context on 16GB Macs** (`18.45 tok/s` at 128K in `6.79 GB` RAM!). At 16K/32K specifically, H1 trades `~0.6–0.9 s` of per-step `KvBlockCache` reads (`152–282 MB`) against `~0.7 s` saved expert reads — which is why users who strictly stay `≤32K` can even pass `SPLASH_THIN_KV=0` for maximum cool-machine speed (`33–35 tok/s`), while `>32K` / `96K–256K` gets the full benefits of H1 (`SPLASH_THIN_KV=1`, default).
 
+## 5. Cache-Bias `δ` Sensitivity Sweep (`0.00 → 0.30`, Full H1+B3 `3,397` Slots)
+
+Measured on the same 16GB M3 MacBook Air (`7424M / 96K / AD-IQ2_XS`, `H1 + B3` active) across `δ ∈ {0.00, 0.05, 0.10, 0.15, 0.20, 0.30}` (`SPLASH_CACHE_PREDICT=1` whenever `δ > 0`):
+
+### ~0.7K Context (2-run mean)
+
+| `δ` | Decode Mean (tok/s) | Per-Run Decode | Expert Hit Rate | SSD Read / Reply | SSD `work_ms` |
+|---:|---:|---|---:|---:|---:|
+| `0.00` | **25.02** | 24.34 / 25.69 | 86.00% | 13.48 GB | 4,290 ms |
+| `0.05` | **28.46** | 28.76 / 28.16 | 86.81% | 11.75 GB *(−12.8%)* | 3,473 ms |
+| `0.10` | **23.03*** | 18.15* / 27.91 | 89.03% | 10.88 GB *(−19.3%)* | 4,799 ms* |
+| `0.15` | **32.20** | 30.31 / 34.10 | 90.99% | 8.43 GB *(−37.5%)* | 2,601 ms |
+| `0.20` | **33.78** | 35.02 / 32.53 | 91.66% | 7.48 GB *(−44.5%)* | 2,436 ms |
+| **`0.30`** | **42.53** | 41.42 / 43.63 | **94.22%** | **5.42 GB** *(−59.8%)* | **1,495 ms** |
+
+### 16K Context
+
+| `δ` | Decode (tok/s) | Expert Hit Rate | SSD Read / Reply | SSD `work_ms` | Thermal End |
+|---:|---:|---:|---:|---:|---|
+| `0.00` | **23.09** | 81.35% | 15.95 GB | 4,907 ms | `nominal` |
+| `0.05` | **24.03** | 85.11% | 13.43 GB *(−15.8%)* | 4,119 ms | `nominal` |
+| `0.10` | **25.54** | 90.64% | 10.35 GB *(−35.1%)* | 2,986 ms | `fair` |
+| `0.15` | **30.23** | 89.61% | 9.01 GB *(−43.5%)* | 2,667 ms | `fair` |
+| `0.20` | **32.33** | 90.97% | 7.80 GB *(−51.1%)* | 2,300 ms | `fair` |
+| **`0.30`** | **32.91** | **94.69%** | **6.02 GB** *(−62.3%)* | **1,702 ms** | `nominal` |
+
+### 32K Context
+
+| `δ` | Decode (tok/s) | Expert Hit Rate | SSD Read / Reply | SSD `work_ms` | Thermal End |
+|---:|---:|---:|---:|---:|---|
+| `0.00` | **23.15** | 83.94% | 13.67 GB | 4,326 ms | `nominal` |
+| `0.05` | **22.61*** | 87.22% | 11.91 GB *(−12.9%)* | 3,642 ms | `fair` |
+| `0.10` | **21.49*** | 88.11% | 10.94 GB *(−20.0%)* | 3,802 ms | `fair` |
+| `0.15` | **19.73*** | 92.45% | 8.17 GB *(−40.2%)* | 2,465 ms | `fair` |
+| `0.20` | **19.67*** | 92.47% | 7.61 GB *(−44.3%)* | 2,506 ms | `fair` |
+| **`0.30`** | **29.76** | **95.23%** | **5.45 GB** *(−60.1%)* | **1,557 ms** | `fair` |
+
+*\*Note: `δ=0.10` ~0.7K r1 hit a brief host I/O spike (`work_ms` 4.8s), and the `δ=0.05–0.20` 32K runs entered `thermal_state = fair` GPU throttling during the 90s 32K prefill (`prefill` dipped from 374 → 349–362 tok/s), suppressing raw decode tok/s even as hardware-invariant expert hit rate climbed smoothly (`83.9% → 92.5% → 95.2%`) and SSD reads fell monotonically (`13.67 → 7.61 → 5.45 GB`).*
+
 ## Raw Logs
 
 All 8 per-subset JSONL files are archived in [`raw/`](raw/):
@@ -126,3 +165,7 @@ All 8 per-subset JSONL files are archived in [`raw/`](raw/):
 - [`raw/sub-101-h1-delta03.jsonl`](raw/sub-101-h1-delta03.jsonl) (`{1,3}`)
 - [`raw/sub-011-b3-delta03.jsonl`](raw/sub-011-b3-delta03.jsonl) (`{2,3}`)
 - [`raw/step3-h1-b3-delta03.jsonl`](raw/step3-h1-b3-delta03.jsonl) (`{1,2,3}`)
+- [`raw/delta-0.05.jsonl`](raw/delta-0.05.jsonl) (`δ=0.05`)
+- [`raw/delta-0.10.jsonl`](raw/delta-0.10.jsonl) (`δ=0.10`)
+- [`raw/delta-0.15.jsonl`](raw/delta-0.15.jsonl) (`δ=0.15`)
+- [`raw/delta-0.20.jsonl`](raw/delta-0.20.jsonl) (`δ=0.20`)
