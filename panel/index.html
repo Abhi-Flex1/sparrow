@@ -277,6 +277,7 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
     <div class="field"><div class="row1"><span style="color:var(--text);font-weight:600" data-t="max_tokens">Max tokens</span> <span data-t="blank_unlimited">Blank = until EOS</span></div><input class="input" id="maxTok" inputmode="numeric"></div>
     <div class="field"><div class="row1"><span style="color:var(--text);font-weight:600" data-t="seed">Seed</span> <span data-t="blank_random">Blank = random</span></div><input class="input" id="seed" inputmode="numeric"></div>
     <div class="toggle-row"><div><b data-t="show_think">Show reasoning trace</b><div data-t="show_think_sub">Expanded while thinking, collapsed when done</div></div><label class="switch"><input type="checkbox" id="showThink"><span></span></label></div>
+    <div class="toggle-row"><div><b data-t="preserve_think">Preserve thinking history</b><div data-t="preserve_think_sub">Keep prior reasoning in multi-turn context when reasoning is on</div></div><label class="switch"><input type="checkbox" id="preserveThink"><span></span></label></div>
     <div class="actions"><button class="btn" id="resetChatSettings" data-t="reset_defaults">Reset defaults</button></div>
   </div>
 </aside>
@@ -405,6 +406,7 @@ const I18N = {
     temperature: "Temperature", temp_sub: "0 = greedy deterministic decoding",
     max_tokens: "Max tokens", blank_unlimited: "Blank = until EOS", seed: "Seed", blank_random: "Blank = random",
     show_think: "Show reasoning trace", show_think_sub: "Expanded while thinking, collapsed when done",
+    preserve_think: "Preserve thinking history", preserve_think_sub: "Keep prior reasoning in multi-turn context when reasoning is on",
     reset_defaults: "Reset defaults",
     hero_title: "Ask anything", hero_sub: "Running Qwen4-35B-A3B locally on your Mac with Sparrow — private and low-memory.",
     hero_loading: "Model is loading...", hero_unloaded: "Model is not loaded yet. Click Load in the top right.",
@@ -512,6 +514,7 @@ const I18N = {
     temperature: "温度", temp_sub: "0 = 确定性贪心解码（结果可复现）",
     max_tokens: "最大 token 数", blank_unlimited: "留空 = 直到结束", seed: "随机种子", blank_random: "留空 = 随机",
     show_think: "显示思考过程", show_think_sub: "生成时展开，结束后折叠",
+    preserve_think: "保留历史思考", preserve_think_sub: "开启思考模式时，在多轮对话中保留历史思考过程（且更利于前缀缓存复用）",
     reset_defaults: "恢复默认",
     hero_title: "有问题，尽管问", hero_sub: "Sparrow 在你的 Mac 上本地低内存运行 Qwen4-35B-A3B，数据不出本机。",
     hero_loading: "模型正在加载……", hero_unloaded: "模型还没加载，点击右上角「加载」。",
@@ -693,7 +696,7 @@ $("mainBtn").onclick = async () => {
 };
 
 /* ---------- chat ---------- */
-const CHAT_DEFAULTS = {effort: "none", temperature: 0.7, top_p: 0.95, top_k: 20, max_tokens: "", seed: "", show_think: true};
+const CHAT_DEFAULTS = {effort: "none", temperature: 0.7, top_p: 0.95, top_k: 20, max_tokens: "", seed: "", show_think: true, preserve_thinking: true};
 let chatCfg = {...CHAT_DEFAULTS, ...JSON.parse(localStorage.getItem("chatCfg") || "{}")};
 if (chatCfg.effort === "medium") chatCfg.effort = "high";
 let msgs = JSON.parse(localStorage.getItem("chatMsgs") || "[]");
@@ -706,7 +709,7 @@ function syncDrawer() {
   $("temp").value = chatCfg.temperature; $("tempV").textContent = Number(chatCfg.temperature).toFixed(2);
   $("topp").value = chatCfg.top_p; $("toppV").textContent = Number(chatCfg.top_p).toFixed(2);
   $("topk").value = chatCfg.top_k; $("topkV").textContent = chatCfg.top_k;
-  $("maxTok").value = chatCfg.max_tokens; $("seed").value = chatCfg.seed; $("showThink").checked = chatCfg.show_think;
+  $("maxTok").value = chatCfg.max_tokens; $("seed").value = chatCfg.seed; $("showThink").checked = chatCfg.show_think; $("preserveThink").checked = chatCfg.preserve_thinking !== false;
 }
 function setCfg(k, v) { chatCfg[k] = v; localStorage.setItem("chatCfg", JSON.stringify(chatCfg)); syncDrawer(); }
 $("effortSeg").onclick = e => { const b = e.target.closest("button"); if (b) setCfg("effort", b.dataset.v); };
@@ -716,6 +719,7 @@ $("topk").oninput = e => setCfg("top_k", Number(e.target.value));
 $("maxTok").onchange = e => setCfg("max_tokens", e.target.value.replace(/\D/g, ""));
 $("seed").onchange = e => setCfg("seed", e.target.value.replace(/\D/g, ""));
 $("showThink").onchange = e => setCfg("show_think", e.target.checked);
+$("preserveThink").onchange = e => setCfg("preserve_thinking", e.target.checked);
 $("resetChatSettings").onclick = () => { chatCfg = {...CHAT_DEFAULTS}; setCfg("effort", chatCfg.effort); };
 const drawer = open => { $("drawer").classList.toggle("open", open); $("scrim").classList.toggle("on", open); };
 $("openSettings").onclick = () => drawer(true); $("closeDrawer").onclick = () => drawer(false); $("scrim").onclick = () => drawer(false);
@@ -766,7 +770,12 @@ async function send() {
   msgs.push({role: "user", content: text});
   const a = {role: "assistant", content: "", reasoning: ""}; msgs.push(a); saveChat();
   ctrl = new AbortController(); setSending(true); renderThread(); scrollDown(true);
-  const body = {messages: msgs.slice(0, -1).filter(m => !m.error).map(m => ({role: m.role, content: m.content})), reasoning_effort: chatCfg.effort,
+  const keepThink = chatCfg.effort !== "none" && chatCfg.preserve_thinking !== false;
+  const body = {messages: msgs.slice(0, -1).filter(m => !m.error).map(m => {
+    const item = {role: m.role, content: m.content};
+    if (keepThink && m.role === "assistant" && m.reasoning) item.reasoning_content = m.reasoning;
+    return item;
+  }), reasoning_effort: chatCfg.effort, preserve_thinking: keepThink,
                 temperature: chatCfg.temperature, top_p: chatCfg.top_p, top_k: chatCfg.top_k};
   if (chatCfg.max_tokens) body.max_tokens = Number(chatCfg.max_tokens);
   if (chatCfg.seed !== "") body.seed = Number(chatCfg.seed);
