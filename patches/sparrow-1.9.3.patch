@@ -1,5 +1,5 @@
 diff --git a/runtime/engine/NativeArguments.cpp b/runtime/engine/NativeArguments.cpp
-index 080010f..a27b828 100644
+index c603e4f..810141c 100644
 --- a/runtime/engine/NativeArguments.cpp
 +++ b/runtime/engine/NativeArguments.cpp
 @@ -1,3 +1,4 @@
@@ -7,7 +7,7 @@ index 080010f..a27b828 100644
  #include "engine/NativeArguments.hpp"
  #include "Supervision.hpp"
  
-@@ -229,6 +230,13 @@ NativeArguments parseNativeArguments(int argc, const char *const *argv) {
+@@ -231,6 +232,13 @@ NativeArguments parseNativeArguments(int argc, const char *const *argv) {
    resources.modelRoot = requireModelRoot(argv[2]);
    model::ModelDescriptor inspected = inspectModel(resources.modelRoot, loopAdapter);
    result.maxContext = parseLimit<uint32_t>("MAX_CONTEXT", argv[3]);
@@ -22,7 +22,7 @@ index 080010f..a27b828 100644
      resources.model = model::servedFor(std::move(inspected), result.maxContext);
    } catch (const std::invalid_argument &error) {
 diff --git a/runtime/engine/RuntimeResources.mm b/runtime/engine/RuntimeResources.mm
-index ec9e1e9..3b759e5 100644
+index 1f5727d..51ce19d 100644
 --- a/runtime/engine/RuntimeResources.mm
 +++ b/runtime/engine/RuntimeResources.mm
 @@ -1,3 +1,4 @@
@@ -30,15 +30,15 @@ index ec9e1e9..3b759e5 100644
  #include "engine/RuntimeResources.hpp"
  #include "AwakeClock.hpp"
  #include "Checked.hpp"
-@@ -16,6 +17,7 @@
+@@ -13,6 +14,7 @@
  
  #include <array>
  #include <chrono>
 +#include <cstdlib>
  #include <iomanip>
  #include <limits>
- #include <numeric>
-@@ -964,12 +966,25 @@ throw planRefusal(planned, config.maximumMemoryBytes, inputs.hardBudgetBytes, fi
+ #include <optional>
+@@ -872,12 +874,25 @@ throw planRefusal(planned, config.maximumMemoryBytes, inputs.hardBudgetBytes, fi
    try {
      const auto started = AwakeClock::now();
      backend->restartPeaks();
@@ -50,7 +50,7 @@ index ec9e1e9..3b759e5 100644
 +    }();
 +    uint64_t decodeBorrow = 0;
 +    if (prefillSwap && stores.expertBytes > 0 && stores.expertLentBytes == 0) {
-+      const uint64_t prefillBytes = runtimeWith(config.lanes, false).sharedPrefillPlannedAllocatedBytes;
++      const uint64_t prefillBytes = runtimeWith(stores, config.lanes, false).sharedPrefillPlannedAllocatedBytes;
 +      constexpr uint64_t kMargin = 4ULL << 20;
 +      if (prefillBytes > kMargin) decodeBorrow = prefillBytes - kMargin;
 +    }
@@ -65,7 +65,7 @@ index ec9e1e9..3b759e5 100644
                                 .readers = readers,
                                 .weights = config.weights,
 diff --git a/runtime/engine/StreamedMemoryPlan.cpp b/runtime/engine/StreamedMemoryPlan.cpp
-index 885f4ea..081d33f 100644
+index 32db865..01e851d 100644
 --- a/runtime/engine/StreamedMemoryPlan.cpp
 +++ b/runtime/engine/StreamedMemoryPlan.cpp
 @@ -1,3 +1,4 @@
@@ -137,17 +137,17 @@ index 885f4ea..081d33f 100644
    KvSpillPlan &spill = plan.spill;
    if (spill.enabled) floors = spillFloors;
    if (!checkedAdd(floors, spill.floorBytes, floors)) return overflow();
-@@ -216,7 +249,8 @@ StreamedMemoryResult planParts(const StreamedMemoryInputs &in, const Part &exper
-   int64_t rest = static_cast<int64_t>(in.hardBudgetBytes - floors);
-   // In pages: all of the requested context, or for a spill-capable target the resident allowance.
-   const auto allowancePages = [&](bool streaming) {
--    const uint64_t cap = std::min<uint64_t>(in.windowTokens, kResidentAllowanceTokens);
-+    const uint64_t residentCap = (spill.enabled && useThinKv) ? thinKvResidentTokens() : kResidentAllowanceTokens;
-+    const uint64_t cap = std::min<uint64_t>(in.windowTokens, residentCap);
-     const uint64_t requested = in.requestedContextTokens;
-     const uint64_t tokens = !requested ? cap : spill.enabled ? std::min(cap, requested) : requested;
-     const uint32_t floorBlocks = kvWindowFloorBlocks(layout, streaming ? in.groupPages : 0);
-@@ -277,11 +311,13 @@ StreamedMemoryResult planParts(const StreamedMemoryInputs &in, const Part &exper
+@@ -226,7 +259,8 @@ StreamedMemoryResult planParts(const StreamedMemoryInputs &in, const Part &exper
+     return kvPagesCost(layout, poolPages(tokens, streaming), floorBlocks(streaming));
+   };
+   // All of the requested context, or for a spill-capable target the resident allowance.
+-  const uint64_t cap = std::min<uint64_t>(in.windowTokens, kResidentAllowanceTokens);
++  const uint64_t residentCap = (spill.enabled && useThinKv) ? thinKvResidentTokens() : kResidentAllowanceTokens;
++  const uint64_t cap = std::min<uint64_t>(in.windowTokens, residentCap);
+   const uint64_t requested = in.requestedContextTokens;
+   const uint64_t allowanceTokens = !requested ? cap : spill.enabled ? std::min(cap, requested) : requested;
+   // Priced exactly as the engine's plan prices it, so that the requested context always fits.
+@@ -284,11 +318,13 @@ StreamedMemoryResult planParts(const StreamedMemoryInputs &in, const Part &exper
      plan.cachedStatesBytes = in.cachedStateBytes;
    }
    if (experts.automatic && plan.expertBytes) {
@@ -164,7 +164,7 @@ index 885f4ea..081d33f 100644
    return {plan, {}};
  }
 diff --git a/runtime/metal/abi/MoE.h b/runtime/metal/abi/MoE.h
-index 7c636db..4326261 100644
+index 498ac48..57045e6 100644
 --- a/runtime/metal/abi/MoE.h
 +++ b/runtime/metal/abi/MoE.h
 @@ -1,4 +1,5 @@
@@ -192,7 +192,7 @@ index 7c636db..4326261 100644
  // `experts` on are slices of the shared expert.
  struct MoeTileDescriptor {
 diff --git a/runtime/metal/kernels/shared/moe.metal b/runtime/metal/kernels/shared/moe.metal
-index 6ee14e5..0c5e8fb 100644
+index d1efdc9..d99a4c6 100644
 --- a/runtime/metal/kernels/shared/moe.metal
 +++ b/runtime/metal/kernels/shared/moe.metal
 @@ -1,3 +1,4 @@
@@ -308,7 +308,7 @@ index 6ee14e5..0c5e8fb 100644
  MOE_ROUTE_SELECT_ENTRY(moe_route_select_f32_e512, SPLASH_MOE_WIDE_EXPERT_SLOTS, MoeRouter::Softmax, 1)
  MOE_ROUTE_SELECT_UNGATED_ENTRY(moe_route_select_f32_sigmoid_s2, SPLASH_MOE_EXPERT_SLOTS,
                                 MoeRouter::SigmoidNormalized, 2)
-@@ -209,8 +245,9 @@ inline void moe_group_routes_phase(
+@@ -214,8 +250,9 @@ inline void moe_group_routes_phase(
    for (uint route = thread_index; route < routes; route += threads) {
      if (moe_shared_slice(route % routes_per_row, params.top_k) >= Shared &&
          !moe_unverified_route<Shared, Verified>(lane_rows, params, route)) {
@@ -320,7 +320,7 @@ index 6ee14e5..0c5e8fb 100644
      }
    }
    threadgroup_barrier(mem_flags::mem_threadgroup);
-@@ -252,6 +289,10 @@ inline void moe_group_routes_phase(
+@@ -257,6 +294,10 @@ inline void moe_group_routes_phase(
        continue;
      }
      const uint expert = selected[route];
@@ -332,7 +332,7 @@ index 6ee14e5..0c5e8fb 100644
                       atomic_fetch_add_explicit(&cursors[expert], 1u, memory_order_relaxed);
      grouped_routes[row] = route;
 diff --git a/runtime/model/ExpertStore.cpp b/runtime/model/ExpertStore.cpp
-index 2c2591d..b6d599e 100644
+index 78979dd..453909a 100644
 --- a/runtime/model/ExpertStore.cpp
 +++ b/runtime/model/ExpertStore.cpp
 @@ -1,3 +1,4 @@
@@ -366,17 +366,17 @@ index 2c2591d..b6d599e 100644
 +constexpr uint32_t kCycleRows = 16;
  // Experts an idle store reads at once, of the block that lacks the most: a chunk that goes takes a few of every block.
  constexpr uint32_t kFillExperts = 8;
- // A load of at least this many routes per expert of a block routes nearly all of them.
-@@ -263,6 +266,8 @@ struct ExpertStore::Impl {
-     gguf::StreamedExperts experts;
+ // From so many streamed sizes on a long chunk's guests take half its staging, and its loads twice the rounds. Files of
+@@ -300,6 +303,8 @@ struct ExpertStore::Impl {
      std::vector<uint32_t> slot; // kNoSlot when not resident
+     std::vector<uint32_t> promptLoads; // that routed each expert
      uint32_t resident = 0;
 +    uint64_t decodeRouted = 0;  // Sparrow (Stage C2): per-layer decode stats
 +    uint64_t decodeRead = 0;
      // These predict the block's routes (bind).
      ops::QuantizedSegment router, scalarGate;
      metal::MetalBuffer selectionBias;
-@@ -288,6 +293,17 @@ struct ExpertStore::Impl {
+@@ -326,6 +331,17 @@ struct ExpertStore::Impl {
    // The readers write into this store's memory.
    ~Impl() {
      if (ahead.batch) readers->stop(*ahead.batch);
@@ -393,8 +393,8 @@ index 2c2591d..b6d599e 100644
 +    }
    }
  
-   // Round `round` of `rounds` of a block's load; `predicted` when the step also predicted the next block's routes.
-@@ -431,6 +447,10 @@ struct ExpertStore::Impl {
+   // Round `round` of `rounds` of a block's load.
+@@ -490,6 +506,10 @@ struct ExpertStore::Impl {
    bool fillFailed = false;
    ExpertStoreStats counters;
    uint64_t fixedBytes = 0;
@@ -405,7 +405,7 @@ index 2c2591d..b6d599e 100644
    mutable std::mutex statsMutex;
    ExpertStoreStats published;
    bool released = false;
-@@ -463,6 +483,7 @@ void ExpertStore::Impl::route(uint32_t index, std::span<const std::span<const Mo
+@@ -523,6 +543,7 @@ void ExpertStore::Impl::route(uint32_t index, std::span<const std::span<const Mo
    ++serial;
    pendingBlock = index;
    uint32_t *loadTable = static_cast<uint32_t *>(loadTables.contents()) + uint64_t{index} * shape.experts;
@@ -413,7 +413,7 @@ index 2c2591d..b6d599e 100644
    for (std::span<const MoeTileDescriptor> tiles : parts)
      for (const MoeTileDescriptor &tile : tiles) {
        // Ids from shape.experts on are the shared expert's.
-@@ -470,6 +491,7 @@ void ExpertStore::Impl::route(uint32_t index, std::span<const std::span<const Mo
+@@ -530,6 +551,7 @@ void ExpertStore::Impl::route(uint32_t index, std::span<const std::span<const Mo
        if (expert >= shape.experts || routedIn[expert] == serial) continue;
        routedIn[expert] = serial;
        ++use.routed;
@@ -421,7 +421,7 @@ index 2c2591d..b6d599e 100644
        if (const uint32_t slot = block.slot[expert]; slot != kNoSlot) {
          size.recycling.touch(slot, serial, chunk);
          loadTable[expert] = slot;
-@@ -491,6 +513,10 @@ void ExpertStore::Impl::route(uint32_t index, std::span<const std::span<const Mo
+@@ -557,6 +579,10 @@ void ExpertStore::Impl::route(uint32_t index, std::span<const std::span<const Mo
      ++counters.resident;
    }
    use.read += pending.size();
@@ -432,7 +432,7 @@ index 2c2591d..b6d599e 100644
  }
  
  const ExpertStore::Impl::Group &ExpertStore::Impl::addGroup(Reads &reads, uint32_t index, uint32_t expert,
-@@ -1023,7 +1049,8 @@ void ExpertStore::Impl::countBounds() {
+@@ -1097,7 +1123,8 @@ void ExpertStore::Impl::countBounds() {
      counters.capChunks += layout.chunks;
      // Not the cap less the loan, which the last expert may cut.
      counters.chargedBytes += arenaBytes(
@@ -442,7 +442,7 @@ index 2c2591d..b6d599e 100644
      for (uint32_t chunk = 0; chunk < layout.chunks; ++chunk) {
        const uint64_t bytes = size.buffers[chunk].sizeBytes();
        counters.capBytes += bytes;
-@@ -1048,16 +1075,21 @@ void ExpertStore::Impl::countLive() {
+@@ -1122,16 +1149,21 @@ void ExpertStore::Impl::countLive() {
  void ExpertStore::Impl::publish() {
    const bool resizes = !released && failure.empty();
    const uint32_t shrinking = resizes ? shrinkingSize() : kNoSlot, growing = resizes ? growingSize() : kNoSlot;
@@ -473,36 +473,36 @@ index 2c2591d..b6d599e 100644
    const std::lock_guard lock(statsMutex);
    published = counters;
    published.failure = failure;
-@@ -1105,14 +1137,21 @@ void ExpertStore::Impl::load(uint32_t index, LoadUse loadUse, uint32_t rows, boo
-     }
-     // A long chunk's next block is read by readBlockAhead.
-     if (predicted) {
+@@ -1190,14 +1222,21 @@ void ExpertStore::Impl::load(uint32_t index, LoadUse loadUse, uint32_t rows, std
+         (round + 1 == rounds || staged.empty() ||
+          aheadPlaces(index + 1, rows) >=
+              staged.size() + std::min<size_t>(aheadReach, shape.experts - blocks[index + 1].resident))) {
 -      std::vector<uint32_t> experts;
--      for (const uint32_t expert : predictedExperts(rows, routed)) {
+-      for (const uint32_t expert : likelyExperts(index + 1, routed)) {
 -        if (blocks[index + 1].slot[expert] != kNoSlot) continue;
 -        experts.push_back(expert);
 -        // Further guesses compete with demand reads on decode.
 -        if (loadUse == LoadUse::Decode) break;
 +      // Sparrow (Stage C1): SPLASH_AHEAD_CAP=N limits decode read-ahead to top
-+      // N predicted uncached experts (default 1 = Splash 1.9.2; 0 = unlimited; < 0 = off).
++      // N predicted uncached experts (default 1 = Splash 1.9.2+; 0 = unlimited; < 0 = off).
 +      static const int aheadCap = [] {
 +        const char *v = std::getenv("SPLASH_AHEAD_CAP");
 +        return v ? std::atoi(v) : 1;
 +      }();
 +      if (loadUse != LoadUse::Decode || aheadCap >= 0) {
 +        std::vector<uint32_t> experts;
-+        for (const uint32_t expert : predictedExperts(rows, routed)) {
++        for (const uint32_t expert : likelyExperts(index + 1, routed)) {
 +          if (blocks[index + 1].slot[expert] != kNoSlot) continue;
 +          experts.push_back(expert);
 +          if (loadUse == LoadUse::Decode && aheadCap > 0 && static_cast<int>(experts.size()) >= aheadCap) break;
 +        }
-+        planAhead(index + 1, experts, use);
++        planAhead(index + 1, experts, use, rows);
        }
--      planAhead(index + 1, experts, use);
+-      planAhead(index + 1, experts, use, rows);
      }
    } catch (const std::exception &error) {
      abandon();
-@@ -1184,8 +1223,38 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed,
+@@ -1262,8 +1301,38 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed,
      }
      return low;
    };
@@ -526,7 +526,7 @@ index 2c2591d..b6d599e 100644
 +        const auto s = static_cast<uint32_t>(slotsAt(index, capShare));
 +        const auto f = static_cast<uint32_t>(options.floorShare * double(slotsAt(index, plannedShare)));
 +        const ExpertChunkLayout cl =
-+            streamedExpertChunkLayout(sp, s, f, shape.experts, largest, elasticBytesOpt, 0, slotsAt(index, 1.0));
++            streamedExpertChunkLayout(sp, s, f, needed, largest, elasticBytesOpt, 0, slotsAt(index, 1.0), guestChunk);
 +        for (uint32_t chunk = cl.floorChunks; chunk < cl.chunks; ++chunk) {
 +          const uint64_t held = cl.held(chunk);
 +          for (size_t z = 0; z < 3; ++z)
@@ -542,34 +542,34 @@ index 2c2591d..b6d599e 100644
    const auto streamedBytes = [&](uint32_t size) {
      return impl.sizes[size].streams ? double(arenaBytes(impl.sizes[size].layout, slotsAt(size, capShare))) : 0.0;
    };
-@@ -1203,7 +1272,7 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed,
+@@ -1281,7 +1350,7 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed,
        impl.counters.slotBytes.push_back(slotBytes);
        const auto loan = static_cast<uint64_t>(double(options.loanBytes) * (streamedBytes(index) / allStreamed));
-       size.chunkLayout = streamedExpertChunkLayout(slotPlanes, slots, floorSlots, shape.experts, largest,
--                                                   options.elasticChunkBytes, loan / slotBytes, slotsAt(index, 1.0));
-+                                                   elasticBytesOpt, loan / slotBytes, slotsAt(index, 1.0));
+       size.chunkLayout = streamedExpertChunkLayout(slotPlanes, slots, floorSlots, needed, largest,
+-                                                   options.elasticChunkBytes, loan / slotBytes, slotsAt(index, 1.0),
++                                                   elasticBytesOpt, loan / slotBytes, slotsAt(index, 1.0),
+                                                    guestChunk);
        loanLeft -= size.chunkLayout.loanSlots() * slotBytes;
      } else {
-       size.chunkLayout = wholeExpertChunkLayout(slotPlanes, slots, largest);
-@@ -1274,6 +1343,7 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed,
-         planes.push_back(regionBytes[1] ? backend.view(buffer, regions[z][1], held * regionBytes[1]) : meta);
-         planes.push_back(meta);
-       }
+@@ -1364,6 +1433,7 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed,
+                                      : backend.reserveBuffer(bytes, metal::BufferStorage::Shared, label));
+       uint64_t at = 0;
+       for (uint32_t z = 0; z < 3; ++z) at = addPlanes(buffer, z, at, held, 0, held);
 +      if (useDecodeBorrow && chunk >= chunks.floorChunks) impl.decodeBorrowReserved += bytes;
      }
-     size.chunks = ops::ExpertChunks::of(std::move(planes), chunks.floorSlots, chunks.chunkSlots, size.slots,
-                                         size.routed[0], size.routed[1], size.routed[2]);
-@@ -1282,6 +1352,7 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed,
+     // With guests every size streams.
+     for (uint32_t from = 0; from < geometry.guests; from += chunks.chunkSlots)
+@@ -1377,6 +1447,7 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed,
      size.ownerBlock.assign(size.slots, kNoSlot);
      size.ownerExpert.assign(size.slots, kNoSlot);
    }
 +  if (useDecodeBorrow && impl.decodeBorrowReserved > 0) impl.decodeBorrowOnly = true;
-   impl.places = stagingOf(geometry, shape);
    if (options.fileCache) impl.openDecodeFiles();
    impl.taken.assign(impl.places.count, 0);
-@@ -1377,9 +1448,18 @@ void ExpertStore::addLoad(metal::CommandGraph &graph, std::span<const ops::MoeLo
+   const uint64_t tableBytes = uint64_t{shape.experts} * impl.blocks.size() * sizeof(uint32_t);
+@@ -1467,10 +1538,19 @@ void ExpertStore::addLoad(metal::CommandGraph &graph, std::span<const ops::MoeLo
      const ops::MoeBuffers &step = *parts.front().buffers;
-     routed = {step.lanes, step.laneRows};
+     routed = {rows, step.lanes, step.laneRows};
      const Impl::Block &next = impl.blocks[block + 1];
 +    // Sparrow: with SPLASH_CACHE_PREDICT=1 the prediction routes like the
 +    // cache-aware routing will (SPLASH_CACHE_DELTA), by the next block's slots.
@@ -580,14 +580,16 @@ index 2c2591d..b6d599e 100644
 +    const metal::MetalBuffer nextSlots =
 +        impl.backend.view(impl.tables, uint64_t{block + 1} * impl.shape.experts * sizeof(uint32_t),
 +                          uint64_t{impl.shape.experts} * sizeof(uint32_t));
-     ops::MoE::addRoutes(graph, step.input, next.router, next.scalarGate, next.selectionBias, impl.predictionScores,
-                         impl.predictionRoutes, impl.predictionWeights, rows, shape,
+     ops::MoE::addRoutes(graph, step.routerInput ? step.routerInput : step.input, next.router, next.scalarGate,
+                         next.selectionBias, impl.predictionScores, impl.predictionRoutes, impl.predictionWeights, rows,
+-                        shape,
 -                        parts.front().plan->configuration().router);
-+                        parts.front().plan->configuration().router, cachePredict ? &nextSlots : nullptr, block + 1);
++                        shape, parts.front().plan->configuration().router, cachePredict ? &nextSlots : nullptr,
++                        block + 1);
    }
    // An idle GPU takes about as long to come back to full speed as a cycle's load lasts.
-   const metal::HostStepGpu gpu = cycle ? metal::HostStepGpu::Awake : metal::HostStepGpu::Idle;
-@@ -1566,6 +1646,67 @@ metal::AllocationResult ExpertStore::growTowardCap(const metal::AllocationAdmiss
+   const metal::HostStepGpu gpu = Impl::cycleLoad(rows) ? metal::HostStepGpu::Awake : metal::HostStepGpu::Idle;
+@@ -1659,6 +1739,67 @@ metal::AllocationResult ExpertStore::growTowardCap(const metal::AllocationAdmiss
    return {};
  }
  
@@ -656,7 +658,7 @@ index 2c2591d..b6d599e 100644
    return fixedBytesOf(geometryOf(blocks, shape), static_cast<uint32_t>(blocks.blocks.size()), shape);
  }
 diff --git a/runtime/model/ExpertStore.hpp b/runtime/model/ExpertStore.hpp
-index 44c0dc0..b8edf89 100644
+index d17dab2..7884cfd 100644
 --- a/runtime/model/ExpertStore.hpp
 +++ b/runtime/model/ExpertStore.hpp
 @@ -1,4 +1,5 @@
@@ -1045,7 +1047,7 @@ index 9d5ac22..96e6760 100644
  
  // How a lookup token compares with the draft's candidates at its depth.
 diff --git a/runtime/model/Model.hpp b/runtime/model/Model.hpp
-index 94f0b55..cbce596 100644
+index a908f03..f781c50 100644
 --- a/runtime/model/Model.hpp
 +++ b/runtime/model/Model.hpp
 @@ -1,3 +1,4 @@
@@ -1053,7 +1055,7 @@ index 94f0b55..cbce596 100644
  #pragma once
  
  #include "metal/abi/ExecutionGeometry.h"
-@@ -439,13 +440,16 @@ struct SparseKvShape final {
+@@ -469,13 +470,16 @@ struct SparseKvShape final {
    uint32_t selectedBlocks = 0;
    uint32_t verifyRows = 0;
    uint32_t denseHistoryTokens = 0;
@@ -1072,7 +1074,7 @@ index 94f0b55..cbce596 100644
    bool operator==(const SparseKvShape &) const = default;
  };
 diff --git a/runtime/model/ModelDescriptor.mm b/runtime/model/ModelDescriptor.mm
-index 543fd2c..c267d8f 100644
+index 7d274d4..97918e2 100644
 --- a/runtime/model/ModelDescriptor.mm
 +++ b/runtime/model/ModelDescriptor.mm
 @@ -1,3 +1,4 @@
@@ -1080,7 +1082,7 @@ index 543fd2c..c267d8f 100644
  #include "ModelDescriptor.hpp"
  #include "GgufImage.hpp"
  #include "GgufTarget.hpp"
-@@ -1229,10 +1230,20 @@ ModelDescriptor describeSourceModel(std::string name, std::string_view targetFor
+@@ -1327,10 +1328,20 @@ throw unsupportedModel("its config has no text_config" +
  
  std::optional<SparseKvShape> sparseKvShape(const QwenHybridLayout &layout) {
    if (layout.kvLayout().reads != kv::Reads::SelectedBlocks) return std::nullopt;
@@ -1122,7 +1124,7 @@ index e107f68..f2dcccc 100644
    if (experts.lentBytes)
      experts.elasticChunkBytes = std::min(kExpertElasticChunkBytes, experts.lentBytes / 8);
 diff --git a/runtime/model/ModelFactory.hpp b/runtime/model/ModelFactory.hpp
-index b9710e6..03eac53 100644
+index 06e97c6..4b40751 100644
 --- a/runtime/model/ModelFactory.hpp
 +++ b/runtime/model/ModelFactory.hpp
 @@ -1,4 +1,5 @@
@@ -1140,7 +1142,7 @@ index b9710e6..03eac53 100644
    std::shared_ptr<SsdReaders> readers;
    gguf::Float16Weights weights = gguf::Float16Weights::Published;
 diff --git a/runtime/model/Qwen4ExpTarget.cpp b/runtime/model/Qwen4ExpTarget.cpp
-index 15ae95b..70f52fd 100644
+index bbeaf8d..356a59e 100644
 --- a/runtime/model/Qwen4ExpTarget.cpp
 +++ b/runtime/model/Qwen4ExpTarget.cpp
 @@ -1,3 +1,4 @@
@@ -1148,7 +1150,7 @@ index 15ae95b..70f52fd 100644
  #include "model/Qwen4ExpTarget.hpp"
  
  #include "metal/abi/BlockIndexer.h"
-@@ -114,6 +115,14 @@ std::vector<metal::MetalBuffer> Qwen4ExpTarget::scratchBuffers() const { return
+@@ -115,6 +116,14 @@ std::vector<metal::MetalBuffer> Qwen4ExpTarget::scratchBuffers() const { return
  
  void Qwen4ExpTarget::writeScratchConstants() { steps_.writeConstants(); }
  
@@ -1164,7 +1166,7 @@ index 15ae95b..70f52fd 100644
    return steps_.verifyPleRows(rows);
  }
 diff --git a/runtime/model/Qwen4ExpTarget.hpp b/runtime/model/Qwen4ExpTarget.hpp
-index d863115..d9e9695 100644
+index 02c87a6..72e02ce 100644
 --- a/runtime/model/Qwen4ExpTarget.hpp
 +++ b/runtime/model/Qwen4ExpTarget.hpp
 @@ -1,4 +1,5 @@
@@ -1241,7 +1243,7 @@ index 071a7e1..d7d27f2 100644
    // `transient` views the arena's memory for it; without one those tensors are empty. No row lies at `end` or past it.
    [[nodiscard]] Qwen4Scratch prefillScratch(uint32_t index, const metal::MetalBuffer &transient = {},
 diff --git a/runtime/model/QwenTarget.cpp b/runtime/model/QwenTarget.cpp
-index 92ffa23..4d0a782 100644
+index 7559aaa..d1f2060 100644
 --- a/runtime/model/QwenTarget.cpp
 +++ b/runtime/model/QwenTarget.cpp
 @@ -1,3 +1,4 @@
@@ -1249,7 +1251,7 @@ index 92ffa23..4d0a782 100644
  #include "model/QwenTarget.hpp"
  
  #include "model/Flint.hpp"
-@@ -103,6 +104,14 @@ std::vector<metal::MetalBuffer> QwenTarget::scratchBuffers() const { return {};
+@@ -104,6 +105,14 @@ std::vector<metal::MetalBuffer> QwenTarget::scratchBuffers() const { return {};
  
  void QwenTarget::writeScratchConstants() {}
  
@@ -1265,7 +1267,7 @@ index 92ffa23..4d0a782 100644
    return weightsBase_.logitsProjection;
  }
 diff --git a/runtime/model/QwenTarget.hpp b/runtime/model/QwenTarget.hpp
-index 9a4565a..1245f9a 100644
+index eb051b6..d200180 100644
 --- a/runtime/model/QwenTarget.hpp
 +++ b/runtime/model/QwenTarget.hpp
 @@ -1,4 +1,5 @@
@@ -1274,7 +1276,7 @@ index 9a4565a..1245f9a 100644
  
  #include "Model.hpp"
  #include "QwenHybridLayout.hpp"
-@@ -413,6 +414,12 @@ public:
+@@ -425,6 +426,12 @@ public:
    // Whole buffers. The constants are written again whenever the step scratch took their memory back.
    [[nodiscard]] virtual std::vector<metal::MetalBuffer> scratchBuffers() const;
    virtual void writeScratchConstants();
@@ -1288,7 +1290,7 @@ index 9a4565a..1245f9a 100644
    [[nodiscard]] const ops::Projection &
    vocabularyProjection() const noexcept;
 diff --git a/runtime/model/Runtime.cpp b/runtime/model/Runtime.cpp
-index d9b8010..1b621fe 100644
+index a796381..c4975cc 100644
 --- a/runtime/model/Runtime.cpp
 +++ b/runtime/model/Runtime.cpp
 @@ -1,3 +1,4 @@
@@ -1296,7 +1298,7 @@ index d9b8010..1b621fe 100644
  #include "model/Runtime.hpp"
  #ifdef SPLASH_RUNTIME_INSTRUMENTATION
  #include "model/RuntimeInstrumentation.hpp"
-@@ -461,6 +462,9 @@ struct Runtime::Impl {
+@@ -380,6 +381,9 @@ struct Runtime::Impl {
    std::unique_ptr<DecodeArena> decodeArena;
    // The arenas and the target's scratch, given back with the weights while the engine holds no request.
    std::optional<StepScratch> scratch;
@@ -1306,7 +1308,7 @@ index d9b8010..1b621fe 100644
    // Each lane's page tables, as views of its PageTable tensor.
    std::vector<std::vector<MetalBuffer>> laneTableViews;
    // Every state lane's penalty words, bound whole: a request's state lane need not be its batch lane.
-@@ -691,14 +695,22 @@ struct Runtime::Impl {
+@@ -623,14 +627,22 @@ struct Runtime::Impl {
      }
      prefillArena = std::make_unique<PrefillArena>(backend, geometry, operators);
      decodeArena = std::make_unique<DecodeArena>(backend, geometry, operators);
@@ -1337,7 +1339,7 @@ index d9b8010..1b621fe 100644
      constexpr uint64_t tableBytes = uint64_t{kMaximumPageTableEntries} * sizeof(SplashKvPage);
      for (uint32_t lane = 0; lane < geometry.target.lanes; ++lane) {
        const MetalBuffer tables = decodeArena->get(lane, DecodeTensor::PageTable);
-@@ -1265,8 +1277,8 @@ struct Runtime::Impl {
+@@ -1191,8 +1203,8 @@ struct Runtime::Impl {
      if (!rotatedRows && !draftRows) return;
      ops::RoPE::addTables(
          graph, std::move(targetPositions), std::move(draftPositions),
@@ -1348,7 +1350,7 @@ index d9b8010..1b621fe 100644
          std::move(targetCos), std::move(targetSin), std::move(draftCos),
          std::move(draftSin),
          {.target_rows = rotatedRows,
-@@ -1438,7 +1450,7 @@ struct Runtime::Impl {
+@@ -1364,7 +1376,7 @@ struct Runtime::Impl {
      if (entry.pendingToken) entry.tokens.push_back(*entry.pendingToken);
      entry.tokens.insert(entry.tokens.end(), tokens.begin(), tokens.end() - 1);
      entry.pendingToken = tokens.back();
@@ -1357,7 +1359,7 @@ index d9b8010..1b621fe 100644
    }
  
    // Indexes the request's tokens through `end` while the GPU runs that chunk; a chunk run again adds nothing.
-@@ -2657,7 +2669,7 @@ struct Runtime::Impl {
+@@ -2584,7 +2596,7 @@ struct Runtime::Impl {
      QwenTargetPrefillBuffers buffers = targetBuffers(target, 0);
      buffers.linearScratch = decodeArena->linearScratch();
      buffers.denseGateScratch = decodeArena->gateScratch();
@@ -1366,7 +1368,7 @@ index d9b8010..1b621fe 100644
      buffers.laneRows = decodeArena->batchSlice(DecodeTensor::LaneLayout, lanes);
      std::vector<MetalBuffer> current(lanes), next(lanes), currentTapes(lanes), nextTapes(lanes);
      std::array<uint32_t, kLaneCount> paths{};
-@@ -2867,7 +2879,7 @@ struct Runtime::Impl {
+@@ -2796,7 +2808,7 @@ struct Runtime::Impl {
      // A target without RoPE builds no target tables.
      if (geometry.target.rotaryPairs)
        ops::RoPE::addTreeTables(graph, layout, tree, anchors.first(step.lanes),
@@ -1375,7 +1377,7 @@ index d9b8010..1b621fe 100644
                                 decodeArena->lanesRows(TargetTensor::RopeCos, step.lanes),
                                 decodeArena->lanesRows(TargetTensor::RopeSin, step.lanes), step,
                                 geometry.target.ropeScaling.attentionFactor(), geometry.target.rotaryPairs);
-@@ -3369,6 +3381,18 @@ Runtime::submit(const BatchPlan &plan, std::span<const ModelBatchItem> items,
+@@ -3367,6 +3379,18 @@ Runtime::submit(const BatchPlan &plan, std::span<const ModelBatchItem> items,
    case WorkKind::Prefill:
      return prefillAsync(plan, items, std::move(completion));
    case WorkKind::Decode:
@@ -1394,7 +1396,7 @@ index d9b8010..1b621fe 100644
      return decodeAsync(plan, items, std::move(completion));
    }
    throw std::logic_error("unknown model work kind");
-@@ -3378,6 +3402,13 @@ std::unique_ptr<ModelBatchTicket>
+@@ -3376,6 +3400,13 @@ std::unique_ptr<ModelBatchTicket>
  Runtime::prefillAsync(const BatchPlan &plan,
                        std::span<const ModelBatchItem> items,
                        std::function<void()> completion) {
@@ -1408,7 +1410,7 @@ index d9b8010..1b621fe 100644
    impl_->requireCommand(plan, items);
    validatePlan(plan, items, WorkKind::Prefill);
    impl_->replyDraft.reset();
-@@ -3386,6 +3417,7 @@ Runtime::prefillAsync(const BatchPlan &plan,
+@@ -3384,6 +3415,7 @@ Runtime::prefillAsync(const BatchPlan &plan,
    }
    const QwenPrefillLayers layers = impl_->passLayers(plan);
    const bool begins = !layers.first, ends = layers.end == impl_->geometry.target.layers;
@@ -1416,7 +1418,7 @@ index d9b8010..1b621fe 100644
  
    std::vector<Impl::Request *> entries(items.size());
    // An abandoned command's passes may have left blocks here.
-@@ -3806,6 +3838,12 @@ std::shared_ptr<StateReservation> Runtime::reserveState(uint64_t requestId, uint
+@@ -3792,6 +3824,12 @@ std::shared_ptr<StateReservation> Runtime::reserveState(uint64_t requestId, uint
  bool Runtime::capturesInDecode() const noexcept { return impl_->capturesInDecode(); }
  
  std::shared_ptr<StateReservation> Runtime::borrowReply(uint64_t requestId) {
@@ -1429,7 +1431,7 @@ index d9b8010..1b621fe 100644
    const auto layout = impl_->states.layout();
    const uint64_t cell = layout.target.cachedCellBytes();
    if (!cell)
-@@ -3982,6 +4020,7 @@ void Runtime::end(uint64_t requestId) {
+@@ -3968,6 +4006,7 @@ void Runtime::end(uint64_t requestId) {
    if (found->second.resident)
      impl_->releaseLane(found->second);
    impl_->requests.erase(found);
@@ -1437,7 +1439,7 @@ index d9b8010..1b621fe 100644
    impl_->releaseLeftStaging();
  }
  
-@@ -4473,6 +4512,11 @@ void Runtime::setAneFfn(ops::AneFfn *split) {
+@@ -4463,6 +4502,11 @@ void Runtime::setAneFfn(ops::AneFfn *split) {
  }
  
  void Runtime::withPrefillFfn(const PrefillFfnUse &use) {
@@ -1450,7 +1452,7 @@ index d9b8010..1b621fe 100644
    use(buffers.ffn(), buffers.hidden);
  }
 diff --git a/runtime/model/RuntimeArenas.cpp b/runtime/model/RuntimeArenas.cpp
-index 37e9f8d..ba83982 100644
+index 6b29aa5..ee3b3bf 100644
 --- a/runtime/model/RuntimeArenas.cpp
 +++ b/runtime/model/RuntimeArenas.cpp
 @@ -1,3 +1,4 @@
@@ -1458,7 +1460,7 @@ index 37e9f8d..ba83982 100644
  #include "model/RuntimeArenas.hpp"
  
  #include "metal/abi/DraftAttention.h"
-@@ -293,6 +294,10 @@ decodeTensorBytes(const RuntimeGeometry &geometry,
+@@ -294,6 +295,10 @@ decodeTensorBytes(const RuntimeGeometry &geometry,
          kv::attentionListStride(shape->selectedBlocks)));
    put(DecodeTensor::PenaltyState,
        bytesFor<uint32_t>(geometry.target.vocabularySize));
@@ -1470,7 +1472,7 @@ index 37e9f8d..ba83982 100644
  }
  
 diff --git a/runtime/model/RuntimeArenas.hpp b/runtime/model/RuntimeArenas.hpp
-index 34b8fad..0ad23de 100644
+index f9c5e37..e0e6168 100644
 --- a/runtime/model/RuntimeArenas.hpp
 +++ b/runtime/model/RuntimeArenas.hpp
 @@ -1,4 +1,5 @@
@@ -1488,7 +1490,7 @@ index 34b8fad..0ad23de 100644
  inline constexpr uint32_t kDraftCacheStride = ExecutionLimits::draftContextTokens;
  inline constexpr uint32_t kMaximumPageTableEntries = kv::pagesOf(kv::kMaximumPhysicalTokens);
  
-@@ -605,6 +606,10 @@ enum class DecodeTensor : uint32_t {
+@@ -610,6 +611,10 @@ enum class DecodeTensor : uint32_t {
    Locations,
    // Indexed by state lane: a penalized request's penalty words.
    PenaltyState,
@@ -1499,7 +1501,7 @@ index 34b8fad..0ad23de 100644
    Count,
  };
  
-@@ -742,6 +747,17 @@ public:
+@@ -747,6 +752,17 @@ public:
      // Split projections return their counters to zero; they start there.
      if (linearScratch_.counters)
        std::memset(linearScratch_.counters.contents(), 0, linearScratch_.counters.sizeBytes());
@@ -1612,7 +1614,7 @@ index 386ca84..fe87c04 100644
  
  } // namespace splash::model
 diff --git a/runtime/ops/MoE.cpp b/runtime/ops/MoE.cpp
-index 0bd3529..345fd63 100644
+index 28df7f0..f06aacb 100644
 --- a/runtime/ops/MoE.cpp
 +++ b/runtime/ops/MoE.cpp
 @@ -1,3 +1,4 @@
@@ -1628,9 +1630,9 @@ index 0bd3529..345fd63 100644
  #include <memory>
  #include <stdexcept>
  #include <string>
-@@ -420,7 +422,8 @@ void MoE::addRouting(metal::CommandGraph &graph, const MoeBuffers &buffers, cons
+@@ -489,7 +491,8 @@ void MoE::addRouting(metal::CommandGraph &graph, const MoeBuffers &buffers, cons
    if (lanes) requireBytes(buffers.laneRows, uint64_t{lanes} * sizeof(SplashLaneRows), "MoE lane rows");
-   MoE::addRoutes(graph, buffers.input, weights.router, weights.sharedScalarGate, weights.selectionBias,
+   MoE::addRoutes(graph, routerInput, weights.router, weights.sharedScalarGate, weights.selectionBias,
                   scratch.groupedInput, scratch.selectedExperts, scratch.routingWeights, rows, shape,
 -                 plan.configuration().router);
 +                 plan.configuration().router, weights.stream ? &weights.slotTable : nullptr,
@@ -1638,7 +1640,7 @@ index 0bd3529..345fd63 100644
    // The grouping writes the passes' grids too, of live tiles alone: threadgroups that return at once still cost time.
    // It puts a streamed block's absent experts last and copies the slot table into expertSlots.
    metal::BufferList grouping{scratch.selectedExperts, scratch.tileDescriptors, scratch.tileCount, scratch.groupedRoutes,
-@@ -494,7 +497,8 @@ void MoE::addCombineConvolution(metal::CommandGraph &graph, const MoeCombine &co
+@@ -567,7 +570,8 @@ void MoE::addCombineConvolution(metal::CommandGraph &graph, const MoeCombine &co
  void MoE::addRoutes(metal::CommandGraph &graph, const metal::MetalBuffer &input, const QuantizedSegment &router,
                      const QuantizedSegment &sharedScalarGate, const metal::MetalBuffer &selectionBias,
                      const metal::MetalBuffer &scores, const metal::MetalBuffer &selected,
@@ -1648,7 +1650,7 @@ index 0bd3529..345fd63 100644
    // The select kernel of this width reads the fp32 scores in rows of as many expert slots.
    const uint32_t width = shape.routerWidth();
    addGgufFloat(graph, input, router, scores, rows, width, 0, FloatOutput::Float32, routerPlan);
-@@ -505,6 +509,66 @@ void MoE::addRoutes(metal::CommandGraph &graph, const metal::MetalBuffer &input,
+@@ -578,6 +582,66 @@ void MoE::addRoutes(metal::CommandGraph &graph, const metal::MetalBuffer &input,
                {rows, 1, 1}, {width, 1, 1});
      return;
    }
@@ -1716,7 +1718,7 @@ index 0bd3529..345fd63 100644
    if (shape.sharedGate) bindings.insert(bindings.end(), {input, sharedScalarGate.plane0});
    bindings.insert(bindings.end(), {selected, routingWeights});
 diff --git a/runtime/ops/MoE.hpp b/runtime/ops/MoE.hpp
-index 6aff2e4..e148471 100644
+index bcadf00..238a3ac 100644
 --- a/runtime/ops/MoE.hpp
 +++ b/runtime/ops/MoE.hpp
 @@ -1,4 +1,5 @@
@@ -1725,7 +1727,7 @@ index 6aff2e4..e148471 100644
  
  #include "metal/CommandGraph.hpp"
  #include "metal/abi/ExecutionGeometry.h"
-@@ -418,7 +419,8 @@ struct MoE final {
+@@ -456,7 +457,8 @@ struct MoE final {
                          const QuantizedSegment &sharedScalarGate, const metal::MetalBuffer &selectionBias,
                          const metal::MetalBuffer &scores,
                          const metal::MetalBuffer &selected, const metal::MetalBuffer &routingWeights, uint32_t rows,

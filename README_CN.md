@@ -1,7 +1,7 @@
 # Sparrow
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Upstream Splash](https://img.shields.io/badge/upstream-Splash%201.9.2-1aa874.svg)](https://github.com/incoai/splash/releases/tag/1.9.2)
+[![Upstream Splash](https://img.shields.io/badge/upstream-Splash%201.9.3-1aa874.svg)](https://github.com/incoai/splash/releases/tag/1.9.3)
 [![Platform](https://img.shields.io/badge/platform-Apple%20Silicon%20(16GB%20Mac)-black.svg)](#运行要求)
 
 [English](README.md) · **简体中文**
@@ -9,7 +9,7 @@
 **Sparrow** 是一款专门针对 **16GB 统一内存 Apple Silicon Mac** 深度优化的本地推理引擎与 Web 控制台，面向 **`Qwen4-35B-A3B`** 模型的长上下文日常本地推理——**无需清空后台软件，也能流畅高速运行**。
 
 > **上游致谢与说明**
-> - **底层推理引擎**：源自 **[Splash](https://github.com/incoai/splash)**（Apache 2.0 协议），当前已同步至 **`Splash 1.9.2`**；后续上游 Splash 发布新版本时，Sparrow 也会持续同步更新。
+> - **底层推理引擎**：源自 **[Splash](https://github.com/incoai/splash)**（Apache 2.0 协议），当前已同步至 **`Splash 1.9.3`**（同步获得 Mistral 5 Nano 支持、更低短上下文 TTFT、加密 SSD 缓存与 FP32 Qwen 线性注意力衰减修复）；后续上游 Splash 发布新版本时，Sparrow 也会持续同步更新。
 > - **前端 Web UI**：零外部依赖的轻量控制与聊天面板（`panel/`，默认英文，支持右上角一键切换简体中文），界面布局参考 **Strata** 设计风格。
 
 ---

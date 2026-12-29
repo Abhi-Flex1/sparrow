@@ -1,7 +1,7 @@
 # Sparrow
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Upstream Splash](https://img.shields.io/badge/upstream-Splash%201.9.2-1aa874.svg)](https://github.com/incoai/splash/releases/tag/1.9.2)
+[![Upstream Splash](https://img.shields.io/badge/upstream-Splash%201.9.3-1aa874.svg)](https://github.com/incoai/splash/releases/tag/1.9.3)
 [![Platform](https://img.shields.io/badge/platform-Apple%20Silicon%20(16GB%20Mac)-black.svg)](#requirements)
 
 **English** · [简体中文](README_CN.md)
@@ -9,7 +9,7 @@
 **Sparrow** is a low-memory local inference engine and Web UI specifically engineered for running **`Qwen4-35B-A3B`** smoothly on **16GB unified-memory Apple Silicon Macs** — without closing your everyday apps.
 
 > **Upstream & Attribution**
-> - **Inference Engine**: Derived from **[Splash](https://github.com/incoai/splash)** (Apache 2.0), currently synced to **`Splash 1.9.2`**. Sparrow will continue tracking upstream Splash releases.
+> - **Inference Engine**: Derived from **[Splash](https://github.com/incoai/splash)** (Apache 2.0), currently synced to **`Splash 1.9.3`** (bringing Mistral 5 Nano support, lower short-prompt TTFT, encrypted SSD caches, and FP32 Qwen linear-attention decay). Sparrow will continue tracking upstream Splash releases.
 > - **Web Control & Chat UI**: Lightweight zero-dependency panel (`panel/`, English default with one-click Chinese toggle) whose visual design is inspired by **Strata**.
 
 ---
