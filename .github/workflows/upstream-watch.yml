@@ -19,7 +19,7 @@ jobs:
         run: |
           LATEST=$(gh api repos/incoai/splash/releases/latest --jq '.tag_name')
           echo "Latest upstream Splash release: $LATEST"
-          CURRENT="1.9.2"
+          CURRENT="1.9.3"
           if [ "$LATEST" = "$CURRENT" ]; then
             echo "Already synced to $CURRENT."
             exit 0
