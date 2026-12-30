@@ -7,23 +7,11 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
   <a href="https://github.com/incoai/splash/releases/tag/1.9.3"><img src="https://img.shields.io/badge/upstream-Splash%201.9.3-1aa874.svg" alt="Upstream Splash" /></a>
-  <a href="#运行要求"><img src="https://img.shields.io/badge/platform-Apple%20Silicon%20(16GB%20Mac)-black.svg" alt="Platform" /></a>
+  <a href="#21-运行要求"><img src="https://img.shields.io/badge/platform-Apple%20Silicon%20(16GB%20Mac)-black.svg" alt="Platform" /></a>
 </p>
 
 <p align="center">
   <a href="README.md">English</a> · <strong>简体中文</strong>
-</p>
-
-<p align="center">
-  <a href="#为什么做-sparrow只用约-6-gb-内存跑出日常可用的高速-35b-推理">核心亮点</a> ·
-  <a href="#公平实测对比sparrow-192-vs-官方原版-splash-192同模型同预算">性能实测</a> ·
-  <a href="#智商质量验收与短上下文速度δ0-vs-δ03100-题基准实测">100题智商测试</a> ·
-  <a href="#针对-16gb-低内存的核心优化机制">优化原理</a> ·
-  <a href="#运行要求">运行要求</a> ·
-  <a href="#快速开始">快速开始（DMG / CLI）</a> ·
-  <a href="#可调环境变量">环境变量与 KV 格式</a> ·
-  <a href="#实测与推荐模型hugging-face-下载地址">推荐模型</a> ·
-  <a href="#开源协议与致谢">协议与致谢</a>
 </p>
 
 **Sparrow** 是一款专门针对 **16GB 统一内存 Apple Silicon Mac** 深度优化的本地推理引擎与 Web 控制台，面向 **`Qwen4-35B-A3B`** 模型的长上下文日常本地推理——**无需清空后台软件，也能流畅高速运行**。
@@ -32,9 +20,23 @@
 > - **底层推理引擎**：源自 **[Splash](https://github.com/incoai/splash)**（Apache 2.0 协议），当前已同步至 **`Splash 1.9.3`**（同步获得 Mistral 5 Nano 支持、更低短上下文 TTFT、加密 SSD 缓存与 FP32 Qwen 线性注意力衰减修复）；后续上游 Splash 发布新版本时，Sparrow 也会持续同步更新。
 > - **前端 Web UI**：零外部依赖的轻量控制与聊天面板（`panel/`，默认英文，支持右上角一键切换简体中文），界面布局参考 **Strata** 设计风格。
 
+## 目录
+
+1. [为什么做 Sparrow](#1-为什么做-sparrow)
+2. [安装](#2-安装)
+3. [性能实测](#3-性能实测)
+4. [智商与质量验收](#4-智商与质量验收)
+5. [核心优化机制](#5-核心优化机制)
+6. [环境变量与 KV 格式](#6-环境变量与-kv-格式)
+7. [推荐模型](#7-推荐模型)
+8. [上游同步机制](#8-上游同步机制)
+9. [开源协议与致谢](#9-开源协议与致谢)
+
 ---
 
-## 为什么做 Sparrow？只用约 6 GB 内存，跑出日常可用的高速 35B 推理
+## 1. 为什么做 Sparrow
+
+> **只用约 6 GB 内存，在 16GB Mac 上跑出日常可用的高速 35B 推理。**
 
 大多数在 16GB Mac 上运行 30B+ 本地大模型的方案，都默认你把电脑“清空”——必须先关掉 Chrome、IDE、微信等所有常用软件，否则立刻 OOM 或严重卡顿。
 
@@ -51,11 +53,105 @@
 
 ---
 
-## 公平实测对比：Sparrow 1.9.2 vs. 官方原版 Splash 1.9.2（同模型、同预算）
+## 2. 安装
+
+> **包含运行要求，以及从桌面端开箱即用到命令行与源码编译的 4 种安装启动方式。**
+
+### 2.1 运行要求
+
+- **硬件**：Apple Silicon **M3 及以上芯片**（继承自 Splash 的 Metal 4 / MPP 算子），专为 **16GB 统一内存** 优化（同样适用于 24GB+ Mac）。
+- **系统**：**macOS 26.4 及以上**。
+- **Python（仅命令行/源码版需要）**：Python **3.12 / 3.13 / 3.14**；下载桌面版 **`Sparrow.dmg`** 内置独立运行时，**无需安装 Python**。
+- **Xcode（仅源码编译需要）**：直接下载 `Sparrow.dmg` 或预编译包**无需安装 Xcode**。
+
+### 2.2 macOS 桌面应用（`Sparrow.dmg`，小白首选、开箱即用）
+
+1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `Sparrow-v1.9.3-sparrow.1-macos-arm64.dmg`。
+2. 双击打开 `.dmg`，将 **`Sparrow.app`** 拖入右侧的 **应用程序（Applications）** 文件夹（已内置独立 Python 运行时、Metal 4 引擎、菜单栏实时监控与两步引导页）。
+3. 双击 **`Sparrow.app`** 即可启动使用。
+
+> [!IMPORTANT]
+> **首次打开若提示：“已损坏，无法打开，你应该将它移到废纸篓。”**
+> 这是因为开源社区免费自签名构建没有做苹果付费开发者公证，触发了 macOS 隔离拦截，**并不是文件损坏**。按下面 4 步 5 秒即可解决：
+> 1. 先确认已将 **`Sparrow.app`** 拖入「应用程序」文件夹；
+> 2. 打开 macOS 自带的 **终端（Terminal）**，输入 **`xattr -cr `**（⚠️ **注意：`-cr` 后面一定要加上一个空格**）；
+> 3. 直接把「应用程序」里的 **`Sparrow.app` 图标拖动到终端窗口里面**（终端会自动填入完整路径）；
+> 4. 按下 **回车键（Enter）**，之后即可正常双击打开。
+
+### 2.3 下载预编译命令行包（无需 Xcode）
+
+1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `sparrow-v1.9.3-sparrow.1-macos-arm64.tar.gz`。
+2. 解压并移除 macOS 隔离标记（社区自签名构建）：
+   ```bash
+   tar -xzf sparrow-v1.9.3-sparrow.1-macos-arm64.tar.gz
+   cd sparrow-v1.9.3-sparrow.1
+   xattr -cr .
+   ```
+3. 启动 Web 控制与聊天面板：
+   ```bash
+   ./sparrow panel
+   ```
+   浏览器会自动打开 `http://127.0.0.1:8787`（右上角可随时切换中文界面）。在 **设置与关于** 中填写模型名称或本地 `.gguf` 路径后，点击右上角 **加载** 即可使用。
+   *（预编译包首次加载时，`./sparrow` 会自动创建一次本地 `python/` 虚拟环境并安装所需 Python 依赖，无需 Xcode。）*
+
+### 2.4 从源码编译
+
+```bash
+git clone https://github.com/YanTianlong-01/sparrow.git
+cd sparrow
+make -j4 all
+./sparrow panel
+```
+
+*（若 `xcrun` 找不到 Xcode 的 Metal 工具链，可执行：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make XCRUN="xcrun --no-cache" -j4 all`；如需自行打包 `Sparrow.app` 与 `Sparrow.dmg`，执行 `python3 desktop/build_app.py`。）*
+
+### 2.5 命令行直接启动 OpenAI / Anthropic 兼容 API
+
+使用 Hugging Face 自动拉取（自动匹配对应的 DFlash2 草稿模型）：
+
+```bash
+SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
+./sparrow serve \
+  --model unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS \
+  --language-only \
+  --max-memory 7424M \
+  --max-concurrent-requests 1 \
+  --max-context 96K \
+  --kv-format int8 \
+  --port 8000
+```
+
+如需离线加载本地 GGUF 与 DFlash2 草稿模型：
+
+```bash
+SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
+./sparrow serve \
+  --model-dir /path/to/Qwen4-35B-A3B-IQ2_XS-00001-of-00002.gguf \
+  --model Qwen4-35B-A3B \
+  --draft-model /path/to/dflash2-draft \
+  --language-only \
+  --max-memory 7424M \
+  --max-concurrent-requests 1 \
+  --max-context 96K \
+  --kv-format int8 \
+  --port 8000
+```
+
+*（在 `Qwen4-35B-A3B` 上可传 `--kv-format nvfp4` 启用原生 4-bit KV 压缩，每 token 仅 `6,400 B` 对比 `int8` 的 `11,040 B`，同等 KV 空间多装约 1.7 倍上下文；也可以直接在 Web 控制面板里切换。）*
+
+任意 OpenAI / Anthropic 兼容客户端（Claude Code、OpenCode、Codex、Cursor 等）均可接入：
+- OpenAI Base URL：`http://127.0.0.1:8000/v1`
+- Anthropic Base URL：`http://127.0.0.1:8000`
+
+---
+
+## 3. 性能实测
+
+> **公平实测对比：Sparrow 1.9.2 vs. 官方原版 Splash 1.9.2（同模型、同预算）。**
 
 以下数据均在同一台 **16GB Apple M3 MacBook Air**（macOS 27.0.1，无风扇，后台保持日常应用与 ~10 GB 系统 swap）上连续正面实测，**完全相同的 `Qwen4-35B-A3B`（`AD-IQ2_XS` GGUF）+ DFlash2 草稿模型**，**完全相同的参数**：`--max-memory 7424M --max-concurrent-requests 1 --language-only`（全新随机前缀全冷启动，固定输出 256 token，`temperature=0`，全部通过大海捞针检索；~0.7K 每组 3 轮，16K/32K 每组 2 轮，128K 单轮）。**TTFT**（Time To First Token）为全冷启动首字输出时间；开启 H2 持久化缓存（`--persistent-cache`）复用已有前缀时可降至 **~1–8 秒**。
 
-#### 短上下文（~0.7K tokens，`--max-context 96K`）
+### 3.1 短上下文（~0.7K tokens，`--max-context 96K`）
 
 | 引擎与配置 | Decode 常驻专家槽位 | 首字输出 TTFT | Prefill 均速 (tok/s) | Decode 均速 (tok/s) | 各轮 Decode (tok/s) | 专家命中率 | 单次 256-tok 读盘 | 引擎峰值内存 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -63,7 +159,7 @@
 | **Sparrow 1.9.2（`δ=0` 精确路由）** | **2,644 (25.8%)** | **2.84 s** *（−14%）* | **231.6** *（+16%）* | **19.40** *（+42.0%）* | 18.95 / 19.42 / 19.85 | 77.18% | 18.94 GB *（−44%）* | 5.67–5.68 GB |
 | **Sparrow 1.9.2（`δ=0.3` 默认）** | **2,644 (25.8%)** | **2.98 s** *（−10%）* | **220.4** *（+11%）* | **28.44** *（2.08×）* | **26.73 / 29.57 / 29.20** | **90.68%** | **8.68 GB** *（−75%）* | **5.67–5.68 GB** |
 
-#### 16K 长上下文（~15,906 tokens，`--max-context 96K` / `256K`）
+### 3.2 16K 长上下文（~15,906 tokens，`--max-context 96K` / `256K`）
 
 | 引擎与配置 | Decode 常驻专家槽位 | 首字输出 TTFT | Prefill 均速 (tok/s) | Decode 均速 (tok/s) | 各轮 Decode (tok/s) | 专家命中率 | 单次 256-tok 读盘 | 引擎峰值内存 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -72,14 +168,14 @@
 | **Sparrow 1.9.2（`δ=0.3`, B2+B3+H1, `96K` 默认）** | **3,397 (33.2%)** | 51.67 s | **307.8** | **28.20** *（2.30×）* | **28.57 / 27.83** | **93.62%** | **6.56 GB** *（−83%）* | **6.62 GB** |
 | **Sparrow 1.9.2（`δ=0.3`, B2+B3+H1, `256K` 解锁）** | **3,158 (30.8%)** | 53.55 s | **297.1** | **27.90** *（2.28×）* | **28.78 / 27.07** | **92.40%** | **7.11 GB** *（−81%）* | **6.41–6.42 GB** |
 
-#### 32K 长上下文（~31,907 tokens，`--max-context 96K`）
+### 3.3 32K 长上下文（~31,907 tokens，`--max-context 96K`）
 
 | 引擎与配置 | Decode 常驻专家槽位 | 首字输出 TTFT | Prefill 均速 (tok/s) | Decode 均速 (tok/s) | 各轮 Decode (tok/s) | 专家命中率 | 单次 256-tok 读盘 | 引擎峰值内存 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | **官方原版 Splash 1.9.2（`96K`，未改动）** | 1,306 (12.8%) | 114.20 s | 279.4 | **9.15** | 7.97 / 10.73 | 53.34% | 40.28 GB | 5.53–5.62 GB |
 | **Sparrow 1.9.2（`δ=0.3`, B2+B3+H1, `96K` 默认）** | **3,397 (33.2%)** | 125.34 s | 254.6 | **24.40** *（2.67×）* | **26.76 / 22.43** | **93.78%** | **6.15 GB** *（−85%）* | **6.63–6.64 GB** |
 
-#### 128K 超长上下文（`128,468` tokens，`--max-context 256K` 解锁）
+### 3.4 128K 超长上下文（`128,468` tokens，`--max-context 256K` 解锁）
 
 | 引擎与配置 | Decode 常驻专家槽位 | 首字输出 TTFT | Prefill 均速 (tok/s) | Decode 均速 (tok/s) | 各轮 Decode (tok/s) | 专家命中率 | 单次 256-tok 读盘 | 引擎峰值内存 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -95,7 +191,9 @@
 
 ---
 
-## 智商质量验收与短上下文速度：`δ=0` vs. `δ=0.3`（100 题基准实测）
+## 4. 智商与质量验收
+
+> **智商质量验收与短上下文速度：`δ=0` vs. `δ=0.3`（100 题公开基准实测）。**
 
 为验证缓存优先路由（`δ=0.3`）是否会影响模型能力，我们在同台 16GB M3 MacBook Air（`Sparrow 1.9.2`，`7424M / 96K / AD-IQ2_XS`，峰值内存同为 `5.80 GB`，`temperature=0`）上连续对跑了 **100 道标准公开基准题**：
 - **HumanEval-60**：均匀抽取 60 道 Python 编程题（`reasoning_effort="none"`，独立子进程运行官方单元测试判分）。
@@ -116,7 +214,9 @@
 
 ---
 
-## 针对 16GB 低内存的核心优化机制
+## 5. 核心优化机制
+
+> **针对 16GB 低内存环境，在官方 Splash 之上深度定制的 7 项核心优化机制。**
 
 Sparrow 在 Splash 1.9.2 原生 Metal 4 算子、DFlash2 推测解码与 SSD 流式 MoE 架构之上，加入了以下面向 16GB Mac 的核心优化（完整原理见 [docs/sparrow-optimizations.md](docs/sparrow-optimizations.md)）：
 
@@ -138,95 +238,11 @@ Sparrow 在 Splash 1.9.2 原生 Metal 4 算子、DFlash2 推测解码与 SSD 流
 
 ---
 
-## 运行要求
+## 6. 环境变量与 KV 格式
 
-- **硬件**：Apple Silicon **M3 及以上芯片**（继承自 Splash 的 Metal 4 / MPP 算子），专为 **16GB 统一内存** 优化（同样适用于 24GB+ Mac）。
-- **系统**：**macOS 26.4 及以上**。
-- **Python（仅命令行/源码版需要）**：Python **3.12 / 3.13 / 3.14**；下载桌面版 **`Sparrow.dmg`** 内置独立运行时，**无需安装 Python**。
-- **Xcode（仅源码编译需要）**：直接下载 `Sparrow.dmg` 或预编译包**无需安装 Xcode**。
+> **可调环境变量与可自定义 KV Cache 精度格式（`--kv-format` / Web 面板可调）。**
 
----
-
-## 快速开始
-
-### 方式一：macOS 桌面应用（`Sparrow.dmg`，小白首选、开箱即用）
-
-1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `Sparrow-v1.9.3-sparrow.1-macos-arm64.dmg`。
-2. 双击打开 `.dmg`，将 **`Sparrow.app`** 拖入右侧的 **应用程序（Applications）** 文件夹（已内置独立 Python 运行时、Metal 4 引擎、菜单栏实时监控与两步引导页）。
-3. 双击 **`Sparrow.app`** 即可启动使用。
-
-> [!IMPORTANT]
-> **首次打开若提示：“已损坏，无法打开，你应该将它移到废纸篓。”**
-> 这是因为开源社区免费自签名构建没有做苹果付费开发者公证，触发了 macOS 隔离拦截，**并不是文件损坏**。按下面 4 步 5 秒即可解决：
-> 1. 先确认已将 **`Sparrow.app`** 拖入「应用程序」文件夹；
-> 2. 打开 macOS 自带的 **终端（Terminal）**，输入 **`xattr -cr `**（⚠️ **注意：`-cr` 后面一定要加上一个空格**）；
-> 3. 直接把「应用程序」里的 **`Sparrow.app` 图标拖动到终端窗口里面**（终端会自动填入完整路径）；
-> 4. 按下 **回车键（Enter）**，之后即可正常双击打开。
-
-### 方式二：下载预编译命令行包（无需 Xcode）
-
-1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `sparrow-v1.9.3-sparrow.1-macos-arm64.tar.gz`。
-2. 解压并移除 macOS 隔离标记（社区自签名构建）：
-   ```bash
-   tar -xzf sparrow-v1.9.3-sparrow.1-macos-arm64.tar.gz
-   cd sparrow-v1.9.3-sparrow.1
-   xattr -cr .
-   ```
-3. 启动 Web 控制与聊天面板：
-   ```bash
-   ./sparrow panel
-   ```
-   浏览器会自动打开 `http://127.0.0.1:8787`（右上角可随时切换中文界面）。在 **设置与关于** 中填写模型名称或本地 `.gguf` 路径后，点击右上角 **加载** 即可使用。
-   *（预编译包首次加载时，`./sparrow` 会自动创建一次本地 `python/` 虚拟环境并安装所需 Python 依赖，无需 Xcode。）*
-
-### 方式三：从源码编译
-
-```bash
-git clone https://github.com/YanTianlong-01/sparrow.git
-cd sparrow
-make -j4 all
-./sparrow panel
-```
-
-*（若 `xcrun` 找不到 Xcode 的 Metal 工具链，可执行：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make XCRUN="xcrun --no-cache" -j4 all`；如需自行打包 `Sparrow.app` 与 `Sparrow.dmg`，执行 `python3 desktop/build_app.py`。）*
-
-### 方式四：命令行直接启动 OpenAI / Anthropic 兼容 API
-
-```bash
-SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
-./sparrow serve \
-  --model unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS \
-  --language-only \
-  --max-memory 7424M \
-  --max-concurrent-requests 1 \
-  --max-context 96K \
-  --kv-format int8 \
-  --port 8000
-```
-
-*（在 `Qwen4-35B-A3B` 上可传 `--kv-format nvfp4` 启用原生 4-bit KV 压缩，每 token 仅 `6,400 B` 对比 `int8` 的 `11,040 B`，同等 KV 空间多装约 1.7 倍上下文；也可以直接在 Web 控制面板里切换。）*
-
-如需离线加载本地 GGUF 与 DFlash2 草稿模型：
-
-```bash
-SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
-./sparrow serve \
-  --model-dir /path/to/Qwen4-35B-A3B-IQ2_XS-00001-of-00002.gguf \
-  --model Qwen4-35B-A3B \
-  --draft-model /path/to/dflash2-draft \
-  --language-only \
-  --max-memory 7424M \
-  --max-concurrent-requests 1 \
-  --max-context 96K \
-  --kv-format int8 \
-  --port 8000
-```
-
-*（在 `Qwen4-35B-A3B` 上可传 `--kv-format nvfp4` 启用原生 4-bit KV 压缩，每 token 仅 `6,400 B` 对比 `int8` 的 `11,040 B`，同等 KV 空间多装约 1.7 倍上下文；也可以直接在 Web 控制面板里切换。）*
-
----
-
-## 可调环境变量
+### 6.1 可调环境变量
 
 | 环境变量 | 默认值 | 说明 |
 |---|---:|---|
@@ -240,7 +256,7 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
 | `SPLASH_AHEAD_CAP` | `1` | Decode 预读层数上限（`1` 在 16GB Mac 上速度最快、读盘最少）。 |
 | `SPLASH_LAYER_STATS` | `0` | 设为 `1` 可在退出时打印逐层 decode 专家命中统计。 |
 
-### KV Cache 格式支持（`--kv-format` / Web 面板可调）
+### 6.2 KV Cache 格式支持（`--kv-format` / Web 面板可调）
 
 Sparrow 支持通过命令行 `--kv-format` 或 Web 面板「设置与关于 → KV Cache 格式」自定义 KV 缓存精度：
 
@@ -251,7 +267,9 @@ Sparrow 支持通过命令行 `--kv-format` 或 Web 面板「设置与关于 →
 
 ---
 
-## 实测与推荐模型（Hugging Face 下载地址）
+## 7. 推荐模型
+
+> **实测与推荐模型（Hugging Face 下载地址、DFlash2 草稿模型与 Unsloth 原生支持）。**
 
 以上 Sparrow `1.9.2` 全部实测数据均使用下表中的精确模型组合：
 
@@ -265,13 +283,17 @@ Sparrow 支持通过命令行 `--kv-format` 或 Web 面板「设置与关于 →
 
 ---
 
-## 上游 Splash 同步机制
+## 8. 上游同步机制
+
+> **持续同步官方 `incoai/splash` 版本更新、保持可审阅补丁与回归验收。**
 
 Sparrow 完整保留 `incoai/splash` 的 Git 历史，并将所有引擎改动维护为清晰可审阅的补丁（[patches/sparrow-1.9.3.patch](patches/sparrow-1.9.3.patch)）。每当官方 Splash 发布新版本时，仓库的自动化检查工作流会提醒同步，我们将把最新上游改动合入 Sparrow、完成精确性与 16GB 速度回归测试并发布对应新版本。
 
 ---
 
-## 开源协议与致谢
+## 9. 开源协议与致谢
+
+> **Apache License 2.0 开源协议，以及对启发 Sparrow 的开源项目与研究社区的郑重致谢。**
 
 本项目基于 **[Apache License 2.0](LICENSE)** 开源，详见 [NOTICE](NOTICE) 与 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。Sparrow 的各项低内存优化离不开开源社区众多优秀项目与研究者的启发与积累，特此郑重致谢：
 
