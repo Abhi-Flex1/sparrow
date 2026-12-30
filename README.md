@@ -1,10 +1,18 @@
-# Sparrow
+<p align="center">
+  <img src="docs/assets/sparrow-icon.png" alt="Sparrow" width="112" />
+</p>
 
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Upstream Splash](https://img.shields.io/badge/upstream-Splash%201.9.3-1aa874.svg)](https://github.com/incoai/splash/releases/tag/1.9.3)
-[![Platform](https://img.shields.io/badge/platform-Apple%20Silicon%20(16GB%20Mac)-black.svg)](#requirements)
+<h1 align="center">Sparrow</h1>
 
-**English** · [简体中文](README_CN.md)
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
+  <a href="https://github.com/incoai/splash/releases/tag/1.9.3"><img src="https://img.shields.io/badge/upstream-Splash%201.9.3-1aa874.svg" alt="Upstream Splash" /></a>
+  <a href="#requirements"><img src="https://img.shields.io/badge/platform-Apple%20Silicon%20(16GB%20Mac)-black.svg" alt="Platform" /></a>
+</p>
+
+<p align="center">
+  <strong>English</strong> · <a href="README_CN.md">简体中文</a>
+</p>
 
 **Sparrow** is a low-memory local inference engine and Web UI specifically engineered for running **`Qwen4-35B-A3B`** smoothly on **16GB unified-memory Apple Silicon Macs** — without closing your everyday apps.
 

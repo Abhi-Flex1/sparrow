@@ -1,10 +1,18 @@
-# Sparrow
+<p align="center">
+  <img src="docs/assets/sparrow-icon.png" alt="Sparrow" width="112" />
+</p>
 
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Upstream Splash](https://img.shields.io/badge/upstream-Splash%201.9.3-1aa874.svg)](https://github.com/incoai/splash/releases/tag/1.9.3)
-[![Platform](https://img.shields.io/badge/platform-Apple%20Silicon%20(16GB%20Mac)-black.svg)](#运行要求)
+<h1 align="center">Sparrow</h1>
 
-[English](README.md) · **简体中文**
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
+  <a href="https://github.com/incoai/splash/releases/tag/1.9.3"><img src="https://img.shields.io/badge/upstream-Splash%201.9.3-1aa874.svg" alt="Upstream Splash" /></a>
+  <a href="#运行要求"><img src="https://img.shields.io/badge/platform-Apple%20Silicon%20(16GB%20Mac)-black.svg" alt="Platform" /></a>
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> · <strong>简体中文</strong>
+</p>
 
 **Sparrow** 是一款专门针对 **16GB 统一内存 Apple Silicon Mac** 深度优化的本地推理引擎与 Web 控制台，面向 **`Qwen4-35B-A3B`** 模型的长上下文日常本地推理——**无需清空后台软件，也能流畅高速运行**。
 
