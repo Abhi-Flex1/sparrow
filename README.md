@@ -14,6 +14,18 @@
   <strong>English</strong> · <a href="README_CN.md">简体中文</a>
 </p>
 
+<p align="center">
+  <a href="#why-sparrow-real-world-speed-using-6-gb-of-ram">Why Sparrow</a> ·
+  <a href="#benchmarks-sparrow-192-vs-official-splash-192-same-model-same-budget">Benchmarks</a> ·
+  <a href="#quality--short-context-speed-δ0-vs-δ03-100-problem-benchmark">Quality Eval</a> ·
+  <a href="#low-memory-optimizations-over-upstream-splash">Optimizations</a> ·
+  <a href="#requirements">Requirements</a> ·
+  <a href="#quick-start">Quick Start (DMG / CLI)</a> ·
+  <a href="#tunable-environment-variables">Config &amp; KV Formats</a> ·
+  <a href="#tested--recommended-models-hugging-face">Models</a> ·
+  <a href="#license--acknowledgments">Acknowledgments</a>
+</p>
+
 **Sparrow** is a low-memory local inference engine and Web UI specifically engineered for running **`Qwen4-35B-A3B`** smoothly on **16GB unified-memory Apple Silicon Macs** — without closing your everyday apps.
 
 > **Upstream & Attribution**
