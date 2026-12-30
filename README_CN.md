@@ -122,21 +122,35 @@ Sparrow 在 Splash 1.9.2 原生 Metal 4 算子、DFlash2 推测解码与 SSD 流
 
 - **硬件**：Apple Silicon **M3 及以上芯片**（继承自 Splash 的 Metal 4 / MPP 算子），专为 **16GB 统一内存** 优化（同样适用于 24GB+ Mac）。
 - **系统**：**macOS 26.4 及以上**。
-- **Python**：Python **3.12 / 3.13 / 3.14**。
-- **Xcode（仅源码编译需要）**：直接下载 GitHub Releases 预编译包**无需安装 Xcode**。
+- **Python（仅命令行/源码版需要）**：Python **3.12 / 3.13 / 3.14**；下载桌面版 **`Sparrow.dmg`** 内置独立运行时，**无需安装 Python**。
+- **Xcode（仅源码编译需要）**：直接下载 `Sparrow.dmg` 或预编译包**无需安装 Xcode**。
 
 ---
 
 ## 快速开始
 
-### 方式一：下载预编译 Release（推荐，无需 Xcode）
+### 方式一：macOS 桌面应用（`Sparrow.dmg`，小白首选、开箱即用）
 
-1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `sparrow-v1.9.2-sparrow.3-macos-arm64.tar.gz`。
+1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `Sparrow-v1.9.3-sparrow.1-macos-arm64.dmg`。
+2. 双击打开 `.dmg`，将 **`Sparrow.app`** 拖入右侧的 **应用程序（Applications）** 文件夹（已内置独立 Python 运行时、Metal 4 引擎、菜单栏实时监控与两步引导页）。
+3. 双击 **`Sparrow.app`** 即可启动使用。
+
+> [!IMPORTANT]
+> **首次打开若提示：“已损坏，无法打开，你应该将它移到废纸篓。”**
+> 这是因为开源社区免费自签名构建没有做苹果付费开发者公证，触发了 macOS 隔离拦截，**并不是文件损坏**。按下面 4 步 5 秒即可解决：
+> 1. 先确认已将 **`Sparrow.app`** 拖入「应用程序」文件夹；
+> 2. 打开 macOS 自带的 **终端（Terminal）**，输入 **`xattr -cr `**（⚠️ **注意：`-cr` 后面一定要加上一个空格**）；
+> 3. 直接把「应用程序」里的 **`Sparrow.app` 图标拖动到终端窗口里面**（终端会自动填入完整路径）；
+> 4. 按下 **回车键（Enter）**，之后即可正常双击打开。
+
+### 方式二：下载预编译命令行包（无需 Xcode）
+
+1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `sparrow-v1.9.3-sparrow.1-macos-arm64.tar.gz`。
 2. 解压并移除 macOS 隔离标记（社区自签名构建）：
    ```bash
    tar -xzf sparrow-v1.9.3-sparrow.1-macos-arm64.tar.gz
    cd sparrow-v1.9.3-sparrow.1
-   xattr -dr com.apple.quarantine .
+   xattr -cr .
    ```
 3. 启动 Web 控制与聊天面板：
    ```bash
@@ -145,7 +159,7 @@ Sparrow 在 Splash 1.9.2 原生 Metal 4 算子、DFlash2 推测解码与 SSD 流
    浏览器会自动打开 `http://127.0.0.1:8787`（右上角可随时切换中文界面）。在 **设置与关于** 中填写模型名称或本地 `.gguf` 路径后，点击右上角 **加载** 即可使用。
    *（预编译包首次加载时，`./sparrow` 会自动创建一次本地 `python/` 虚拟环境并安装所需 Python 依赖，无需 Xcode。）*
 
-### 方式二：从源码编译
+### 方式三：从源码编译
 
 ```bash
 git clone https://github.com/YanTianlong-01/sparrow.git
@@ -154,9 +168,9 @@ make -j4 all
 ./sparrow panel
 ```
 
-*（若 `xcrun` 找不到 Xcode 的 Metal 工具链，可执行：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make XCRUN="xcrun --no-cache" -j4 all`。）*
+*（若 `xcrun` 找不到 Xcode 的 Metal 工具链，可执行：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make XCRUN="xcrun --no-cache" -j4 all`；如需自行打包 `Sparrow.app` 与 `Sparrow.dmg`，执行 `python3 desktop/build_app.py`。）*
 
-### 方式三：命令行直接启动 OpenAI / Anthropic 兼容 API
+### 方式四：命令行直接启动 OpenAI / Anthropic 兼容 API
 
 ```bash
 SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \

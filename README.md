@@ -122,30 +122,48 @@ Sparrow builds directly on Splash 1.9.2's Metal 4 kernels, DFlash2 speculative d
 
 - **Hardware**: Apple Silicon **M3 or newer** (Metal 4 / MPP kernels inherited from Splash), designed for **16GB unified memory** (also works on 24GB+ Macs).
 - **OS**: **macOS 26.4 or later**.
-- **Python**: Python **3.12, 3.13, or 3.14** (for the launcher and Web UI).
-- **Xcode (Source Build Only)**: Required only if compiling C++/Metal kernels from source. **Not required** if using a prebuilt GitHub Release tarball.
+- **Python (CLI / Source Only)**: Python **3.12, 3.13, or 3.14**. **Not required** if using the standalone **`Sparrow.dmg`** desktop app (bundles its own Python runtime).
+- **Xcode (Source Build Only)**: Required only if compiling C++/Metal kernels from source. **Not required** if using `Sparrow.dmg` or the prebuilt tarball.
 
 ---
 
 ## Quick Start
 
-### Option A: Prebuilt Release (Recommended — No Xcode Needed)
+### Option A: macOS Desktop App (`Sparrow.dmg` — Easiest, No Terminal Needed)
 
-1. Download `sparrow-v1.9.2-sparrow.3-macos-arm64.tar.gz` from [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases).
+1. Download `Sparrow-v1.9.3-sparrow.1-macos-arm64.dmg` from [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases).
+2. Open the `.dmg` and drag **`Sparrow.app`** into the **Applications** folder (bundles standalone Python + Metal 4 engine + menu bar monitor + 2-step onboarding).
+3. Double-click **`Sparrow.app`** to launch.
+
+> [!IMPORTANT]
+> **First-Launch Gatekeeper Notice ("Sparrow is damaged and can't be opened. You should move it to the Trash.")**
+> Because this is a free, community ad-hoc signed build (not Apple-notarized), macOS Gatekeeper may show a "damaged" warning on first launch. The file is **not** damaged — fix it in 5 seconds:
+> 1. Make sure **`Sparrow.app`** has been dragged into **Applications** first.
+> 2. Open **Terminal** and type:
+>    ```bash
+>    xattr -cr 
+>    ```
+>    ⚠️ **Important**: Remember to type a **space** after `-cr`!
+> 3. **Drag the `Sparrow.app` icon** from Applications directly into the Terminal window (Terminal will automatically fill in the path).
+> 4. Press **Return (Enter)**, then double-click **`Sparrow.app`** to open normally.
+
+### Option B: Prebuilt CLI Tarball (No Xcode Needed)
+
+1. Download `sparrow-v1.9.3-sparrow.1-macos-arm64.tar.gz` from [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases).
 2. Extract and remove macOS quarantine attribute (unsigned community build):
    ```bash
-   tar -xzf sparrow-v1.9.2-sparrow.3-macos-arm64.tar.gz
-   cd sparrow-v1.9.2-sparrow.3
-   xattr -dr com.apple.quarantine .
+   tar -xzf sparrow-v1.9.3-sparrow.1-macos-arm64.tar.gz
+   cd sparrow-v1.9.3-sparrow.1
+   xattr -cr .
    ```
 3. Launch the Web Control & Chat Panel:
    ```bash
    ./sparrow panel
    ```
    Your browser will open `http://127.0.0.1:8787`. Open **Settings** to confirm your model (Hugging Face ID or local `.gguf` path), then click **Load**.
-   *(On first run of a prebuilt release, `./sparrow` automatically creates a local `python/` virtualenv and installs `install/requirements.txt` once.)*
+   *(On first run of a prebuilt tarball, `./sparrow` automatically creates a local `python/` virtualenv and installs `install/requirements.txt` once.)*
 
-### Option B: Build from Source
+### Option C: Build from Source
 
 ```bash
 git clone https://github.com/YanTianlong-01/sparrow.git
@@ -154,9 +172,9 @@ make -j4 all
 ./sparrow panel
 ```
 
-*(If `xcrun` fails to locate the Metal toolchain inside Xcode, run: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make XCRUN="xcrun --no-cache" -j4 all`.)*
+*(If `xcrun` fails to locate the Metal toolchain inside Xcode, run: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make XCRUN="xcrun --no-cache" -j4 all`. To also build `Sparrow.app` & `Sparrow.dmg`, run `python3 desktop/build_app.py`.)*
 
-### Option C: CLI Direct Serve (OpenAI & Anthropic Compatible API)
+### Option D: CLI Direct Serve (OpenAI & Anthropic Compatible API)
 
 Using Hugging Face auto-download (automatically fetches the matching DFlash2 draft):
 

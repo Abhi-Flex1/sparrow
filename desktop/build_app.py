@@ -232,6 +232,52 @@ def stage_runtime(runtime_dir: Path, python_src: Path, version: str) -> None:
     shutil.copytree(python_src, runtime_dir / "python", symlinks=True)
 
 
+DMG_README_FILENAME = "首次打开必看-README.txt"
+DMG_README_TEXT = """================================================================
+  Sparrow · 首次打开提示（必看） / First-Launch Guide
+================================================================
+
+【中文说明】
+1. 请先将 Sparrow.app 拖入右侧的 Applications（应用程序）文件夹。
+2. 首次打开如果遇到 macOS 报错：
+   “已损坏，无法打开，你应该将它移到废纸篓。”
+
+   这是因为开源免费构建未经过苹果付费公证，并非文件损坏！
+   按下面步骤 5 秒即可解决：
+
+   ① 打开 macOS 自带的「终端」（Terminal）；
+   ② 输入以下命令：
+
+        xattr -cr 
+
+      ⚠️ 重要提醒：在 -cr 后面一定要加上一个空格！
+   ③ 直接把「应用程序」里的 Sparrow.app 图标拖动到终端窗口里面；
+   ④ 按下回车键（Enter），之后即可正常双击打开 Sparrow.app。
+
+----------------------------------------------------------------
+
+[English]
+1. Drag Sparrow.app into the Applications folder first.
+2. If macOS shows on first launch:
+   "Sparrow is damaged and can't be opened. You should move it to the Trash."
+
+   This happens because free community builds are ad-hoc signed
+   (not Apple-notarized) — the app is NOT damaged. Fix it in 5 seconds:
+
+   1) Open Terminal;
+   2) Type:
+
+        xattr -cr 
+
+      IMPORTANT: Include a trailing space after -cr!
+   3) Drag the Sparrow.app icon from Applications into the Terminal window;
+   4) Press Return (Enter), then double-click Sparrow.app to launch normally.
+
+================================================================
+GitHub: https://github.com/YanTianlong-01/sparrow
+"""
+
+
 def create_dmg(app_path: Path, dmg_path: Path) -> None:
     if dmg_path.exists():
         dmg_path.unlink()
@@ -240,6 +286,7 @@ def create_dmg(app_path: Path, dmg_path: Path) -> None:
         stage.mkdir()
         shutil.copytree(app_path, stage / "Sparrow.app", symlinks=True)
         os.symlink("/Applications", stage / "Applications")
+        (stage / DMG_README_FILENAME).write_text(DMG_README_TEXT, encoding="utf-8")
         run(
             [
                 "hdiutil",
