@@ -47,6 +47,7 @@ SETTINGS = (DATA_DIR / "settings.json") if DATA_DIR else (HERE / "settings.json"
 LOG_DIR = (DATA_DIR / "logs") if DATA_DIR else (ROOT / "logs")
 DEFAULTS = {
     "model": DEFAULT_MODEL,
+    "served_model_name": "",
     "model_dir": DEFAULT_MODEL_DIR,
     "draft_model": DEFAULT_DRAFT_MODEL,
     "mmproj": DEFAULT_MMPROJ,
@@ -301,6 +302,29 @@ def sparrow_env(cfg):
 
 def expand_path(value):
     return str(Path(value).expanduser()) if value else ""
+
+
+def parse_served_names(raw):
+    """Parse optional comma-separated API display model name(s)."""
+    text = (raw or "").strip()
+    if not text:
+        return [], None
+    names = [p.strip() for p in text.split(",") if p.strip()]
+    for name in names:
+        if (
+            any(not c.isprintable() or c.isspace() or c in "\\%?#" for c in name)
+            or any(part in ("", ".", "..") for part in name.split("/"))
+        ):
+            return [], (
+                f"Invalid API model name {name!r}: must not contain whitespace, "
+                "\\ % ? #, empty segments, or . / .. path parts."
+            )
+    return list(dict.fromkeys(names)), None
+
+
+def effective_api_model(cfg):
+    names, _ = parse_served_names(cfg.get("served_model_name", ""))
+    return names[0] if names else (cfg.get("model") or DEFAULT_MODEL).strip()
 
 
 def _applescript_str(s):
@@ -720,6 +744,11 @@ def load_worker(cfg):
         ]
         if cfg.get("kv_format") and cfg["kv_format"] != "int8":
             cmd += ["--kv-format", cfg["kv_format"]]
+        served_names, _ = parse_served_names(cfg.get("served_model_name", ""))
+        if served_names:
+            for alias in served_names:
+                cmd += ["--served-model-name", alias]
+            cmd += ["--announce-served-name"]
         if cfg.get("persistent_cache", True):
             cmd += ["--persistent-cache"]
         if cfg.get("default_effort"):
@@ -730,10 +759,11 @@ def load_worker(cfg):
             cmd += ["--idle-release", cfg["idle_release"]]
 
         env = sparrow_env(cfg)
+        api_model_tag = f" api_model={served_names[0]}" if served_names else ""
         add_log(
             f"== panel: starting Sparrow {SPARROW_VERSION} "
             f"delta={env.get('SPLASH_CACHE_DELTA', '0')} swap={env['SPLASH_PREFILL_SWAP']} "
-            f"thin_kv={env['SPLASH_THIN_KV']} kv={cfg.get('kv_format', 'int8')} persistent={int(bool(cfg.get('persistent_cache', True)))} "
+            f"thin_kv={env['SPLASH_THIN_KV']} kv={cfg.get('kv_format', 'int8')}{api_model_tag} persistent={int(bool(cfg.get('persistent_cache', True)))} "
             f"cap={env.get('SPLASH_AHEAD_CAP', '1')} --max-memory {budget} --max-context {cfg['context']} "
             f"--port {cfg['port']} (reclaimable {host['reclaimable_mib']} MiB)"
         )
@@ -791,6 +821,10 @@ def do_load(cfg):
             return False, f"Port {cfg['port']} is already in use."
         if not (cfg.get("model") or "").strip():
             return False, "Model name cannot be empty."
+        served_names, served_err = parse_served_names(cfg.get("served_model_name", ""))
+        if served_err:
+            return False, served_err
+        cfg["served_model_name"] = ", ".join(served_names)
         model_dir = expand_path(cfg.get("model_dir", "").strip())
         if model_dir and not Path(model_dir).exists():
             return False, f"Local model path not found: {model_dir}"
@@ -995,6 +1029,8 @@ def state_json():
             "requests": list(requests),
             "contexts": CONTEXTS,
             "model": (e.get("config") or s).get("model", DEFAULT_MODEL),
+            "api_model": effective_api_model(e.get("config") or s),
+            "api_model_aliases": parse_served_names((e.get("config") or s).get("served_model_name", ""))[0],
             "efforts": EFFORTS,
             "delta_max": DELTA_MAX,
             "sys": dict(sysinfo),
@@ -1062,6 +1098,10 @@ class Handler(BaseHTTPRequestHandler):
             cfg["kv_format"] = (cfg.get("kv_format") or "int8").strip()
             if cfg["kv_format"] not in KV_FORMATS:
                 return self.send(400, {"ok": False, "message": "KV cache format must be int8, nvfp4, bf16, or q4_gs32_zpf16."})
+            served_names, served_err = parse_served_names(cfg.get("served_model_name", ""))
+            if served_err:
+                return self.send(400, {"ok": False, "message": served_err})
+            cfg["served_model_name"] = ", ".join(served_names)
             cfg["prefill_swap"] = bool(cfg.get("prefill_swap", True))
             cfg["thin_kv"] = bool(cfg.get("thin_kv", True))
             cfg["persistent_cache"] = bool(cfg.get("persistent_cache", True))
@@ -1096,7 +1136,7 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             cfg = engine["config"] or load_settings()
             port = cfg["port"]
-            model_name = cfg.get("model", DEFAULT_MODEL)
+            model_name = effective_api_model(cfg)
         body["stream"] = True
         body.setdefault("stream_options", {"include_usage": True})
         body["model"] = model_name

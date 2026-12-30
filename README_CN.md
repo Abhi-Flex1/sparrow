@@ -137,7 +137,7 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
   --port 8000
 ```
 
-*（在 `Qwen4-35B-A3B` 上可传 `--kv-format nvfp4` 启用原生 4-bit KV 压缩，每 token 仅 `6,400 B` 对比 `int8` 的 `11,040 B`，同等 KV 空间多装约 1.7 倍上下文；也可以直接在 Web 控制面板里切换。）*
+*（在 `Qwen4-35B-A3B` 上可传 `--kv-format nvfp4` 启用原生 4-bit KV 压缩，每 token 仅 `6,400 B` 对比 `int8` 的 `11,040 B`，同等 KV 空间多装约 1.7 倍上下文；传 `--served-model-name <自定义名> --announce-served-name` 可自定义 `/v1/models` 与 API 返回的模型显示名称。两者均支持在 Web 控制面板的「设置与关于」中直接配置。）*
 
 任意 OpenAI / Anthropic 兼容客户端（Claude Code、OpenCode、Codex、Cursor 等）均可接入：
 - OpenAI Base URL：`http://127.0.0.1:8000/v1`

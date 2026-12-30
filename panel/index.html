@@ -479,6 +479,8 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
     <form id="cfgForm" onsubmit="return false">
       <div class="setrow"><div class="d"><span data-t="cfg_model">Model ID (Hugging Face or display name)</span><br><code>--model</code></div>
         <div class="ctl"><input class="input" name="model" id="cModel" placeholder="unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS"></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_served_name">API display model name (optional; comma-separated for extra aliases)</span><br><code>--served-model-name · --announce-served-name</code></div>
+        <div class="ctl"><input class="input" name="served_model_name" id="cServedName" placeholder="Blank = use Model ID (e.g. qwen4-35b)"></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_model_dir">Local GGUF file or model directory (optional)</span><br><code>--model-dir</code><div class="pick-note" id="modelDirNote"></div></div>
         <div class="ctl"><input class="input" name="model_dir" id="cModelDir" placeholder="Blank = download / reuse HF cache"><button type="button" class="btn sm" id="pickModelDir" title="Choose folder"><svg class="i"><use href="#i-folder"/></svg><span data-t="pick_folder">Folder</span></button><button type="button" class="btn sm" id="pickModelFile" title="Choose .gguf file"><svg class="i"><use href="#i-file"/></svg><span data-t="pick_file">File</span></button></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_draft">Local DFlash2 draft model (optional)</span><br><code>--draft-model</code><div class="pick-note" id="draftNote"></div></div>
@@ -592,6 +594,8 @@ const I18N = {
     apikey_label: "API key", apikey_sub: "No key is required locally; clients may pass any non-empty string", not_required: "Not required",
     load_settings: "Engine launch settings", load_settings_sub: "Saved locally and applied on the next Load. Leave optional fields blank for defaults.",
     cfg_model: "Model ID (Hugging Face repo:variant or display name)",
+    cfg_served_name: "API display model name (optional; comma-separated for extra aliases)",
+    cfg_served_ph: "Blank = use Model ID (e.g. qwen4-35b)",
     cfg_model_dir: "Local GGUF file or model directory (optional)",
     cfg_draft: "Local DFlash2 draft model (optional)",
     pick_folder: "Folder", pick_file: "File", picking: "Opening Finder...",
@@ -637,10 +641,10 @@ const I18N = {
     att_res: {ready: "Ready", refused: "Refused (low RAM)", exited: "Exited", starting: "Starting"},
     thermal_map: {nominal: "Nominal", fair: "Fair", serious: "Serious", critical: "Critical"},
     pressure_map: {normal: "Normal", warning: "Warning", critical: "Critical"},
-    m_model: "Model", m_engine: "Engine", m_routing: "Routing", m_ctx: "Context", m_budget: "Memory budget",
+    m_model: "Model", m_api_model: "API display name", m_engine: "Engine", m_routing: "Routing", m_ctx: "Context", m_budget: "Memory budget",
     m_experts: "Resident experts", m_draft: "Speculative decoding", m_proc: "Process",
     m_chip: "Chip", m_ram: "Memory", m_reclaim: "Reclaimable now", m_swap: "Swap",
-    c_oai: "OpenAI base URL", c_ant: "Anthropic base URL", c_mname: "Model name", c_builtin: "Engine built-in page", c_local: "Localhost only",
+    c_oai: "OpenAI base URL", c_ant: "Anthropic base URL", c_mname: "API model name", c_builtin: "Engine built-in page", c_local: "Localhost only",
     c_local_val: "Bound to 127.0.0.1 only (not exposed on LAN)",
     copied: "Copied", copy_fail: "Copy failed", copy_lbl: "Copy",
     credits: 'Sparrow · Built for 16GB Apple Silicon Macs · Engine based on <a href="https://github.com/incoai/splash" target="_blank">Splash</a> (Apache-2.0) · UI inspired by Strata',
@@ -725,6 +729,8 @@ const I18N = {
     apikey_label: "API Key", apikey_sub: "本地运行无需鉴权，客户端填任意非空字符串即可", not_required: "不需要",
     load_settings: "引擎加载设置", load_settings_sub: "保存在本地 panel/settings.json，下次加载生效；可选项留空即用默认值。",
     cfg_model: "模型名（Hugging Face repo:variant 或展示名）",
+    cfg_served_name: "API 显示的模型名称（可选；留空则用上方模型 ID，逗号分隔可填多个别名）",
+    cfg_served_ph: "留空 = 使用上方模型 ID（如 qwen4-35b、gpt-4o）",
     cfg_model_dir: "本地 GGUF 文件或模型目录（可选）",
     cfg_draft: "本地 DFlash2 草稿模型（可选）",
     pick_folder: "选文件夹", pick_file: "选文件", picking: "正在打开访达…",
@@ -770,10 +776,10 @@ const I18N = {
     att_res: {ready: "成功", refused: "内存不足被拒", exited: "进程退出", starting: "启动中"},
     thermal_map: {nominal: "正常", fair: "偏热", serious: "过热", critical: "严重过热"},
     pressure_map: {normal: "正常", warning: "警告", critical: "严重"},
-    m_model: "模型", m_engine: "引擎", m_routing: "路由模式", m_ctx: "上下文", m_budget: "内存预算",
+    m_model: "模型", m_api_model: "API 显示名", m_engine: "引擎", m_routing: "路由模式", m_ctx: "上下文", m_budget: "内存预算",
     m_experts: "常驻专家槽位", m_draft: "推测解码", m_proc: "进程",
     m_chip: "芯片", m_ram: "统一内存", m_reclaim: "当前可腾出", m_swap: "Swap 占用",
-    c_oai: "OpenAI 地址", c_ant: "Anthropic 地址", c_mname: "模型名", c_builtin: "引擎自带页面", c_local: "访问范围",
+    c_oai: "OpenAI 地址", c_ant: "Anthropic 地址", c_mname: "API 模型名", c_builtin: "引擎自带页面", c_local: "访问范围",
     c_local_val: "仅监听 127.0.0.1 本机，不暴露到局域网",
     copied: "已复制", copy_fail: "复制失败", copy_lbl: "复制",
     credits: 'Sparrow · 专为 16GB Apple Silicon Mac 优化 · 底层引擎基于 <a href="https://github.com/incoai/splash" target="_blank">Splash</a> (Apache-2.0) · 前端 UI 参考 Strata',
@@ -821,6 +827,7 @@ function applyLang() {
     if (typeof val === "string") el.textContent = val;
   });
   $("input").placeholder = T("chat_placeholder");
+  if ($("cServedName")) $("cServedName").placeholder = T("cfg_served_ph");
   if ($("obModelDir")) $("obModelDir").placeholder = T("ob_ph_model");
   if ($("obDraftDir")) $("obDraftDir").placeholder = T("ob_ph_draft");
   $("newChat").title = T("new_chat");
@@ -1085,7 +1092,7 @@ function renderMonitor() {
   const hitHist = hist.map(p => p.decode_hit == null ? null : p.decode_hit * 100);
   const readRate = hist.map((p, i) => { const q = hist[i - 1]; return !q || p.read_bytes == null || q.read_bytes == null || p.read_bytes < q.read_bytes ? null : (p.read_bytes - q.read_bytes) / 1e6 / (p.t - q.t); });
   const usedMib = h.total_mib - h.reclaimable_mib;
-  const shortModel = (S.model || "Qwen4-35B-A3B").split("/").pop();
+  const shortModel = (S.api_model || S.model || "Qwen4-35B-A3B").split("/").pop();
   const thermalMap = T("thermal_map"), pressureMap = T("pressure_map");
 
   $("cards").innerHTML = [
@@ -1208,7 +1215,7 @@ function syncVisionRow() { $("mmprojRow").style.display = $("cVision").value ===
 function fillCfg() {
   const s = S.settings;
   $("ctxList").innerHTML = S.contexts.map(c => `<option value="${c}">`).join("");
-  $("cModel").value = s.model || ""; $("cModelDir").value = s.model_dir || ""; $("cDraft").value = s.draft_model || "";
+  $("cModel").value = s.model || ""; $("cServedName").value = s.served_model_name || ""; $("cModelDir").value = s.model_dir || ""; $("cDraft").value = s.draft_model || "";
   $("cDelta").value = s.cache_delta ?? 0.3; $("cDelta").max = S.delta_max || 1;
   $("cSwap").value = s.prefill_swap === false ? "0" : "1";
   $("cThinKv").value = s.thin_kv === false ? "0" : "1";
@@ -1222,7 +1229,7 @@ function fillCfg() {
 }
 function cfgBody() {
   return {
-    model: $("cModel").value.trim(), model_dir: $("cModelDir").value.trim(), draft_model: $("cDraft").value.trim(),
+    model: $("cModel").value.trim(), served_model_name: $("cServedName").value.trim(), model_dir: $("cModelDir").value.trim(), draft_model: $("cDraft").value.trim(),
     mmproj: $("cMmproj").value.trim(), vision: $("cVision").value === "1",
     cache_delta: $("cDelta").value.trim() === "" ? 0 : Number($("cDelta").value),
     prefill_swap: $("cSwap").value === "1",
@@ -1257,8 +1264,10 @@ function renderAbout() {
   const row = (k, v) => `<span>${esc(k)}</span><span>${v}</span>`;
   const d = Number(cfg.cache_delta || 0);
   const routingTxt = d > 0 ? `Cache-aware (δ = ${d}, B3 swap ${cfg.prefill_swap !== false ? "ON" : "OFF"})` : `Exact (δ = 0, B3 swap ${cfg.prefill_swap !== false ? "ON" : "OFF"})`;
+  const apiModel = S.api_model || S.model;
   $("infoModel").innerHTML = [
     row(T("m_model"), esc(cfg.model || S.model)),
+    ...(apiModel && apiModel !== (cfg.model || S.model) ? [row(T("m_api_model"), esc(apiModel))] : []),
     row(T("m_engine"), `Sparrow ${esc(S.version || "")} (Splash 1.9.3 base)`),
     row(T("m_routing"), esc(routingTxt)),
     row(T("m_ctx"), st ? `${fmt(st.context_tokens)} tokens` : `${esc(cfg.context)}`),
@@ -1276,7 +1285,7 @@ function renderAbout() {
   $("infoConn").innerHTML = [
     row(T("c_oai"), copyBtn(base + "/v1")),
     row(T("c_ant"), copyBtn(base)),
-    row(T("c_mname"), copyBtn(S.model)),
+    row(T("c_mname"), copyBtn(apiModel)),
     row(T("c_builtin"), `<a href="${base}/" target="_blank" style="color:var(--accent)">${base}/</a>`),
     row(T("c_local"), esc(T("c_local_val"))),
   ].join("");

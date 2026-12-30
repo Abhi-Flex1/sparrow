@@ -27,6 +27,7 @@ private struct PanelStateResponse: Decodable {
     }
     let version: String?
     let model: String?
+    let api_model: String?
     let engine: Engine?
     let status: Status?
     let download: Download?
@@ -418,7 +419,7 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let state = s.engine?.state ?? "unloaded"
         currentEngineState = state
         if let p = s.engine?.config?.port { apiPort = p }
-        let modelShort = (s.model ?? "Qwen4-35B-A3B").split(separator: "/").last.map(String.init) ?? "Qwen4-35B-A3B"
+        let modelShort = (s.api_model ?? s.model ?? "Qwen4-35B-A3B").split(separator: "/").last.map(String.init) ?? "Qwen4-35B-A3B"
         let tps = s.status?.live_tps
         let peakBytes = s.status?.metal_peak_bytes ?? s.status?.rss_bytes
         let ramStr = peakBytes.map { String(format: "%.1fG", $0 / 1e9) }
