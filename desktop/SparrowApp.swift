@@ -20,10 +20,16 @@ private struct PanelStateResponse: Decodable {
         let experts: Int?
         let thermal: String?
     }
+    struct Download: Decodable {
+        let active: Bool?
+        let percent: Double?
+        let repo: String?
+    }
     let version: String?
     let model: String?
     let engine: Engine?
     let status: Status?
+    let download: Download?
 }
 
 @MainActor
@@ -418,21 +424,26 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let ramStr = peakBytes.map { String(format: "%.1fG", $0 / 1e9) }
 
         if let button = statusItem.button {
-            switch state {
-            case "loading":
-                button.title = " Loading…"
-            case "ready":
-                if let tps, tps > 0.5 {
-                    button.title = String(format: " %.1f t/s", tps)
-                } else if let ramStr {
-                    button.title = " \(ramStr)"
-                } else {
-                    button.title = " Ready"
+            if s.download?.active == true {
+                let pct = Int(round(s.download?.percent ?? 0))
+                button.title = " DL \(pct)%"
+            } else {
+                switch state {
+                case "loading":
+                    button.title = " Loading…"
+                case "ready":
+                    if let tps, tps > 0.5 {
+                        button.title = String(format: " %.1f t/s", tps)
+                    } else if let ramStr {
+                        button.title = " \(ramStr)"
+                    } else {
+                        button.title = " Ready"
+                    }
+                case "error":
+                    button.title = " !"
+                default:
+                    button.title = ""
                 }
-            case "error":
-                button.title = " !"
-            default:
-                button.title = ""
             }
         }
 

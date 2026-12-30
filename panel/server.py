@@ -90,6 +90,21 @@ engine = {
     "log_file": None,
     "active": None,
 }
+download = {
+    "active": False,
+    "cancelled": False,
+    "proc": None,
+    "started_ts": 0.0,
+    "repo": "",
+    "done_bytes": 0,
+    "total_bytes": 0,
+    "percent": 0.0,
+    "speed_bps": 0.0,
+    "eta_s": None,
+    "cleaned_bytes": 0,
+    "message": "",
+    "repos_seen": [],
+}
 last_status = {"data": None, "port": None, "external": False}
 chat_finish = deque(maxlen=20)
 sysinfo = {
@@ -412,7 +427,262 @@ def pick_native_path(kind, initial=""):
     return inspect_picked_path(kind, chosen)
 
 
+def _hf_hub_cache_dir():
+    if os.environ.get("HF_HUB_CACHE"):
+        return Path(os.environ["HF_HUB_CACHE"]).expanduser()
+    if os.environ.get("HF_HOME"):
+        return Path(os.environ["HF_HOME"]).expanduser() / "hub"
+    return Path.home() / ".cache" / "huggingface" / "hub"
+
+
+def _bundled_python():
+    for cand in (ROOT / "python" / "bin" / "python3", ROOT / ".venv" / "bin" / "python"):
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return sys.executable
+
+
+def _reset_download_state():
+    with lock:
+        download.update(
+            active=False,
+            cancelled=False,
+            proc=None,
+            started_ts=0.0,
+            repo="",
+            done_bytes=0,
+            total_bytes=0,
+            percent=0.0,
+            speed_bps=0.0,
+            eta_s=None,
+            cleaned_bytes=0,
+            message="",
+            repos_seen=[],
+        )
+
+
+def cleanup_download_residue(repos, started_ts):
+    """Remove incomplete/temporary Hugging Face Hub download files for cancelled repos."""
+    hub_dir = _hf_hub_cache_dir()
+    if not hub_dir.is_dir():
+        return 0
+    freed = 0
+    target_dirs = []
+    seen = set()
+    for repo in repos:
+        clean = (repo or "").split(":", 1)[0].strip()
+        if "/" not in clean:
+            continue
+        folder_name = "models--" + clean.replace("/", "--")
+        if folder_name in seen:
+            continue
+        seen.add(folder_name)
+        repo_dir = hub_dir / folder_name
+        if repo_dir.is_dir():
+            target_dirs.append(repo_dir)
+        lock_dir = hub_dir / ".locks" / folder_name
+        if lock_dir.is_dir():
+            for f in lock_dir.rglob("*.lock"):
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+
+    for repo_dir in target_dirs:
+        blobs_dir = repo_dir / "blobs"
+        if not blobs_dir.is_dir():
+            continue
+        # Collect blobs actively referenced by completed snapshots so we never touch completed models.
+        referenced = set()
+        snaps_dir = repo_dir / "snapshots"
+        if snaps_dir.is_dir():
+            for p in snaps_dir.rglob("*"):
+                if p.is_symlink():
+                    try:
+                        referenced.add(p.resolve().name)
+                    except OSError:
+                        pass
+        for entry in list(blobs_dir.iterdir()):
+            name = entry.name
+            is_temp = name.endswith((".incomplete", ".part", ".tmp", ".lock"))
+            is_new_orphan = False
+            if not is_temp and started_ts > 0 and name not in referenced:
+                try:
+                    if entry.stat().st_mtime >= started_ts - 2.0:
+                        is_new_orphan = True
+                except OSError:
+                    pass
+            if is_temp or is_new_orphan:
+                try:
+                    sz = entry.stat().st_size if entry.is_file() else 0
+                    if entry.is_file() or entry.is_symlink():
+                        entry.unlink()
+                        freed += sz
+                except OSError:
+                    pass
+    return freed
+
+
+def _prepare_hf_model_if_needed(cfg):
+    """Run Splash's JSON-progress model downloader before serve when fetching from Hugging Face."""
+    if expand_path(cfg.get("model_dir", "").strip()):
+        return True
+    model_name = (cfg.get("model") or DEFAULT_MODEL).strip()
+    if "/" not in model_name:
+        return True
+    cmd = [_bundled_python(), "-s", "-u", "-m", "install.models", "--model", model_name]
+    draft_model = expand_path(cfg.get("draft_model", "").strip())
+    if draft_model:
+        cmd += ["--draft-model", draft_model]
+    if not cfg.get("vision"):
+        cmd += ["--language-only"]
+    cmd += ["prepare", "--json-progress"]
+
+    started_ts = time.time()
+    base_repo = model_name.split(":", 1)[0]
+    with lock:
+        download.update(
+            active=True,
+            cancelled=False,
+            proc=None,
+            started_ts=started_ts,
+            repo=base_repo,
+            done_bytes=0,
+            total_bytes=0,
+            percent=0.0,
+            speed_bps=0.0,
+            eta_s=None,
+            cleaned_bytes=0,
+            message="",
+            repos_seen=[base_repo],
+        )
+    add_log(f"== panel: checking/downloading model {model_name} via Hugging Face")
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONUNBUFFERED"] = "1"
+    proc = subprocess.Popen(
+        cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        start_new_session=True, env=env,
+    )
+    with lock:
+        download["proc"] = proc
+
+    last_t = time.monotonic()
+    last_done = 0
+    last_repo = ""
+    speed_ema = 0.0
+    err_msg = None
+
+    try:
+        for raw in proc.stdout:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line:
+                continue
+            with lock:
+                if download["cancelled"]:
+                    break
+            ev = None
+            if line.startswith("{"):
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    ev = None
+            if isinstance(ev, dict):
+                kind = ev.get("event")
+                if kind == "download":
+                    repo = str(ev.get("repo") or base_repo)
+                    done = int(ev.get("done") or 0)
+                    total = int(ev.get("total") or 0)
+                    now = time.monotonic()
+                    if repo != last_repo:
+                        last_repo = repo
+                        last_done = done
+                        last_t = now
+                        speed_ema = 0.0
+                    else:
+                        dt = now - last_t
+                        if dt >= 0.2:
+                            inst = max(0.0, (done - last_done) / dt)
+                            speed_ema = inst if speed_ema <= 0 else (0.35 * inst + 0.65 * speed_ema)
+                            last_done = done
+                            last_t = now
+                    pct = (100.0 * done / total) if total > 0 else 0.0
+                    eta = ((total - done) / speed_ema) if (total > done and speed_ema > 1024) else None
+                    with lock:
+                        if repo not in download["repos_seen"]:
+                            download["repos_seen"].append(repo)
+                        download.update(
+                            repo=repo,
+                            done_bytes=done,
+                            total_bytes=total,
+                            percent=round(min(100.0, pct), 1),
+                            speed_bps=round(speed_ema, 1),
+                            eta_s=round(eta, 1) if eta is not None else None,
+                        )
+                    continue
+                if kind == "error":
+                    err_msg = str(ev.get("message") or "Model download failed")
+                    add_log(f"== panel: download error: {err_msg}")
+                    continue
+                if kind == "prepared":
+                    continue
+            add_log(line)
+    finally:
+        rc = proc.wait()
+
+    with lock:
+        was_cancelled = download["cancelled"]
+        download["proc"] = None
+        download["active"] = False
+    if was_cancelled:
+        return False
+    if rc != 0:
+        with lock:
+            engine.update(
+                state="error",
+                proc=None,
+                error=err_msg or "Model download failed — check network or download manually.",
+            )
+        return False
+    return True
+
+
+def do_cancel_download():
+    with lock:
+        dl_proc = download.get("proc")
+        eng_proc = engine.get("proc")
+        active = bool(download["active"] or engine["state"] == "loading")
+        if not active:
+            return False, 0, "No active download to cancel."
+        download["cancelled"] = True
+        repos = list(download.get("repos_seen") or [])
+        cfg = engine.get("config") or load_settings()
+        if cfg.get("model"):
+            repos.append(cfg["model"])
+        repos.append("incoai/Qwen4-35B-A3B-DFlash2")
+        started_ts = download.get("started_ts") or (engine.get("started_at") or 0.0)
+    add_log("== panel: cancelling download and cleaning incomplete files...")
+    if dl_proc:
+        stop_proc(dl_proc, wait=4)
+    if eng_proc:
+        stop_proc(eng_proc, wait=4)
+    freed = cleanup_download_residue(repos, started_ts)
+    with lock:
+        download.update(
+            active=False,
+            proc=None,
+            cleaned_bytes=freed,
+            message=f"Cancelled; removed {freed / (1 << 20):.1f} MiB of partial files." if freed > 0 else "Download cancelled.",
+        )
+        engine.update(state="unloaded", proc=None, budget=None, active=None, error=None)
+    add_log(f"== panel: download cancelled, cleaned {freed / (1 << 20):.1f} MiB residue")
+    return True, freed, download["message"]
+
+
 def load_worker(cfg):
+    _reset_download_state()
+    if not _prepare_hf_model_if_needed(cfg):
+        return
     for budget in budgets(cfg):
         with lock:
             if engine["state"] != "loading":
@@ -563,10 +833,16 @@ def do_load(cfg):
 
 def do_unload():
     with lock:
-        proc = engine["proc"]
-        if engine["state"] not in ("loading", "ready", "error"):
-            return False, "No engine started by this panel is running."
-        engine["state"] = "unloading"
+        if download["active"]:
+            pass
+        else:
+            proc = engine["proc"]
+            if engine["state"] not in ("loading", "ready", "error"):
+                return False, "No engine started by this panel is running."
+            engine["state"] = "unloading"
+    if download["active"]:
+        ok, _, msg = do_cancel_download()
+        return ok, msg
     add_log("== panel: unloading")
     stop_proc(proc)
     with lock:
@@ -723,6 +999,7 @@ def state_json():
             "delta_max": DELTA_MAX,
             "sys": dict(sysinfo),
             "panel_started": PANEL_STARTED,
+            "download": {k: v for k, v in download.items() if k not in ("proc", "repos_seen")},
             "needs_onboarding": (
                 not bool(s.get("onboarded"))
                 and e["state"] == "unloaded"
@@ -744,11 +1021,12 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path in ("/", "/index.html"):
+        path = self.path.split("?", 1)[0]
+        if path in ("/", "/index.html"):
             return self.send(200, (HERE / "index.html").read_bytes(), "text/html")
-        if self.path == "/api/state":
+        if path == "/api/state":
             return self.send(200, state_json())
-        if self.path.startswith("/api/logs"):
+        if path == "/api/logs":
             with lock:
                 return self.send(200, {"lines": list(log_ring)})
         self.send(404, {"error": "not found"})
@@ -809,6 +1087,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/unload":
             ok, msg = do_unload()
             return self.send(200 if ok else 409, {"ok": ok, "message": msg})
+        if self.path == "/api/cancel-download":
+            ok, freed, msg = do_cancel_download()
+            return self.send(200 if ok else 409, {"ok": ok, "cleaned_bytes": freed, "message": msg})
         self.send(404, {"ok": False, "message": "not found"})
 
     def proxy_chat(self, body):
