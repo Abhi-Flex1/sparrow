@@ -25,6 +25,34 @@ svg.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-widt
 /* top bar */
 header.top { white-space: nowrap; position: sticky; top: 0; z-index: 20; height: 60px; display: flex; align-items: center; gap: 20px; padding: 0 16px;
          background: var(--card); border-bottom: 1px solid var(--line); }
+html.macos-app header.top { padding-left: 84px; }
+/* onboarding modal (Strata minimal style) */
+.ob-wrap { position: fixed; inset: 0; z-index: 50; background: rgba(15,17,20,.46); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+           display: none; align-items: center; justify-content: center; padding: 20px; }
+.ob-wrap.on { display: flex; }
+.ob-card { width: 540px; max-width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 20px;
+           padding: 26px 28px 22px; box-shadow: 0 18px 48px rgba(0,0,0,.18); }
+.ob-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.ob-head h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -.4px; }
+.ob-sub { color: var(--muted); font-size: 13.5px; margin: 0 0 16px; line-height: 1.55; }
+.ob-chip { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; background: var(--bg);
+           border: 1px solid var(--line); font-size: 12px; color: var(--muted); margin-bottom: 18px; }
+.ob-chip b { color: var(--text); font-weight: 600; }
+.ob-opts { display: grid; gap: 10px; margin-bottom: 16px; }
+.ob-opt { border: 1.5px solid var(--line); background: var(--bg); border-radius: 14px; padding: 13px 15px; cursor: pointer;
+          transition: border-color .15s, background .15s; text-align: left; }
+.ob-opt:hover { border-color: var(--faint); }
+.ob-opt.on { border-color: var(--accent); background: var(--card); box-shadow: var(--shadow); }
+.ob-opt-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 3px; }
+.ob-opt-top b { font-size: 14px; color: var(--text); }
+.ob-opt-sub { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.ob-local { margin-top: 10px; display: none; gap: 8px; flex-direction: column; }
+.ob-opt.on .ob-local { display: flex; }
+.ob-local-row { display: flex; gap: 8px; align-items: center; }
+.ob-local-row .input { flex: 1; font-size: 12.5px; padding: 6px 10px; }
+.ob-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line2); }
+.ob-skip { border: 0; background: none; color: var(--muted); font-size: 13px; cursor: pointer; padding: 6px 4px; }
+.ob-skip:hover { color: var(--text); }
 .brand { display: inline-flex; align-items: center; gap: 8px; }
 .logo { font-weight: 800; font-size: 19px; letter-spacing: -.3px; }
 .badge { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); letter-spacing: .2px; }
@@ -283,6 +311,42 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
 </aside>
 <div class="scrim" id="scrim"></div>
 
+<!-- ============ First-Run Onboarding (Strata style) ============ -->
+<div class="ob-wrap" id="obWrap" role="dialog" aria-modal="true" aria-labelledby="obTitle">
+  <div class="ob-card">
+    <div class="ob-head">
+      <div class="brand"><h2 id="obTitle" data-t="ob_title">Welcome to Sparrow</h2><span class="badge">16GB Mac</span></div>
+      <button type="button" class="lang-btn" id="obLangBtn">中文</button>
+    </div>
+    <p class="ob-sub" data-t="ob_sub">Run Qwen4-35B-A3B locally in ~6.5 GB RAM while keeping Chrome, IDE, and everyday apps open.</p>
+    <div class="ob-chip" id="obHostPill">—</div>
+    <div class="ob-opts" id="obOpts">
+      <div class="ob-opt on" data-mode="hf" tabindex="0">
+        <div class="ob-opt-top"><b data-t="ob_hf_title">Auto-download Qwen4-35B-A3B (Recommended)</b><span class="badge" data-t="ob_zero_cfg">One-click</span></div>
+        <div class="ob-opt-sub" data-t="ob_hf_sub">Downloads Unsloth UD-IQ2_XS (~22 GB) + DFlash2 draft from Hugging Face automatically on first launch.</div>
+      </div>
+      <div class="ob-opt" data-mode="local" tabindex="0">
+        <div class="ob-opt-top"><b data-t="ob_local_title">Use a local GGUF model on this Mac</b></div>
+        <div class="ob-opt-sub" data-t="ob_local_sub">Already downloaded a Qwen4 GGUF folder or shard? Pick it directly with Finder.</div>
+        <div class="ob-local" onclick="event.stopPropagation()">
+          <div class="ob-local-row">
+            <input class="input" id="obModelDir" placeholder="Path to local GGUF folder or shard 1">
+            <button type="button" class="btn sm" id="obPickModel"><svg class="i"><use href="#i-folder"/></svg><span data-t="pick_folder">Folder</span></button>
+          </div>
+          <div class="ob-local-row">
+            <input class="input" id="obDraftDir" placeholder="Optional: local DFlash2 draft folder">
+            <button type="button" class="btn sm" id="obPickDraft"><svg class="i"><use href="#i-folder"/></svg><span data-t="pick_folder">Folder</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="ob-foot">
+      <button type="button" class="ob-skip" id="obSkip" data-t="ob_skip">Configure manually</button>
+      <button type="button" class="btn primary" id="obStart" data-t="ob_start">Start Sparrow</button>
+    </div>
+  </div>
+</div>
+
 <!-- ============ Monitor ============ -->
 <section class="view" id="monitor">
 <div class="page">
@@ -507,6 +571,17 @@ const I18N = {
     copied: "Copied", copy_fail: "Copy failed", copy_lbl: "Copy",
     credits: 'Sparrow · Built for 16GB Apple Silicon Macs · Engine based on <a href="https://github.com/incoai/splash" target="_blank">Splash</a> (Apache-2.0) · UI inspired by Strata',
     panel_offline: "Panel unreachable",
+    ob_title: "Welcome to Sparrow",
+    ob_sub: "Run Qwen4-35B-A3B locally in ~6.5 GB RAM while keeping Chrome, IDE, and everyday apps open.",
+    ob_zero_cfg: "One-click",
+    ob_hf_title: "Auto-download Qwen4-35B-A3B (Recommended)",
+    ob_hf_sub: "Automatically fetches Unsloth UD-IQ2_XS (~22 GB) and DFlash2 draft from Hugging Face on first launch.",
+    ob_local_title: "Use a local GGUF model on this Mac",
+    ob_local_sub: "Already downloaded a Qwen4 GGUF folder or shard? Pick it directly with Finder.",
+    ob_skip: "Configure manually",
+    ob_start: "Start Sparrow",
+    ob_starting: "Starting...",
+    ob_need_local: "Please choose a local GGUF folder or file first.",
   },
   zh: {
     nav_chat: "对话", nav_monitor: "监控", nav_about: "设置与关于",
@@ -617,6 +692,17 @@ const I18N = {
     copied: "已复制", copy_fail: "复制失败", copy_lbl: "复制",
     credits: 'Sparrow · 专为 16GB Apple Silicon Mac 优化 · 底层引擎基于 <a href="https://github.com/incoai/splash" target="_blank">Splash</a> (Apache-2.0) · 前端 UI 参考 Strata',
     panel_offline: "面板未响应",
+    ob_title: "欢迎使用 Sparrow",
+    ob_sub: "只用约 6.5 GB 内存就能在 16GB Mac 上流畅运行 Qwen4-35B-A3B，无需关闭 Chrome、IDE 等日常软件。",
+    ob_zero_cfg: "一键开箱",
+    ob_hf_title: "自动下载 Qwen4-35B-A3B（小白推荐）",
+    ob_hf_sub: "首次启动自动从 Hugging Face 下载 Unsloth UD-IQ2_XS（约 22 GB）与 DFlash2 草稿模型，全程免配置。",
+    ob_local_title: "选择本机已有的 GGUF 模型",
+    ob_local_sub: "如果电脑里已经下好了 Qwen4 GGUF 模型文件夹或分片，直接用访达选中即可加载。",
+    ob_skip: "稍后手动设置",
+    ob_start: "一键启动 Sparrow",
+    ob_starting: "正在启动……",
+    ob_need_local: "请先选择一个本地 GGUF 模型文件夹或文件。",
   }
 };
 
@@ -628,6 +714,7 @@ let S = null;
 function applyLang() {
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
   $("langBtn").textContent = lang === "en" ? "中文" : "EN";
+  if ($("obLangBtn")) $("obLangBtn").textContent = lang === "en" ? "中文" : "EN";
   $("langSel").value = lang;
   document.querySelectorAll("[data-t]").forEach(el => {
     const val = T(el.dataset.t);
@@ -1070,7 +1157,7 @@ function renderAbout() {
   const routingTxt = d > 0 ? `Cache-aware (δ = ${d}, B3 swap ${cfg.prefill_swap !== false ? "ON" : "OFF"})` : `Exact (δ = 0, B3 swap ${cfg.prefill_swap !== false ? "ON" : "OFF"})`;
   $("infoModel").innerHTML = [
     row(T("m_model"), esc(cfg.model || S.model)),
-    row(T("m_engine"), `Sparrow ${esc(S.version || "")} (Splash 1.9.2 base)`),
+    row(T("m_engine"), `Sparrow ${esc(S.version || "")} (Splash 1.9.3 base)`),
     row(T("m_routing"), esc(routingTxt)),
     row(T("m_ctx"), st ? `${fmt(st.context_tokens)} tokens` : `${esc(cfg.context)}`),
     row(T("m_budget"), e.budget ? `${esc(e.budget)} (${cfg.memory === "auto" ? T("mem_auto") : T("mem_manual")})` : "—"),
@@ -1096,9 +1183,73 @@ function renderAbout() {
     || `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">${esc(T("no_att"))}</td></tr>`;
 }
 
+/* ---------- onboarding ---------- */
+let obMode = "hf", obDismissed = false;
+function syncOb() {
+  document.querySelectorAll("#obOpts .ob-opt").forEach(el => el.classList.toggle("on", el.dataset.mode === obMode));
+}
+if ($("obLangBtn")) $("obLangBtn").onclick = () => { lang = lang === "en" ? "zh" : "en"; localStorage.setItem("lang", lang); applyLang(); };
+document.querySelectorAll("#obOpts .ob-opt").forEach(el => {
+  el.onclick = () => { obMode = el.dataset.mode; syncOb(); };
+});
+$("obPickModel").onclick = async () => {
+  const r = await post("/api/pick-path", {kind: "model_dir", initial: $("obModelDir").value.trim()});
+  if (r.ok && r.path) { $("obModelDir").value = r.path; obMode = "local"; syncOb(); }
+};
+$("obPickDraft").onclick = async () => {
+  const r = await post("/api/pick-path", {kind: "draft_dir", initial: $("obDraftDir").value.trim()});
+  if (r.ok && r.path) { $("obDraftDir").value = r.path; obMode = "local"; syncOb(); }
+};
+$("obSkip").onclick = async () => {
+  obDismissed = true; $("obWrap").classList.remove("on");
+  await post("/api/settings", {onboarded: true});
+  show("about");
+};
+$("obStart").onclick = async () => {
+  let payload = {onboarded: true};
+  if (obMode === "hf") {
+    payload.model = "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS";
+    payload.model_dir = "";
+    payload.draft_model = "";
+  } else {
+    const md = $("obModelDir").value.trim();
+    if (!md) { toast(T("ob_need_local")); return; }
+    payload.model = "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF";
+    payload.model_dir = md;
+    payload.draft_model = $("obDraftDir").value.trim();
+  }
+  $("obStart").disabled = true; $("obStart").textContent = T("ob_starting");
+  const r = await post("/api/load", payload);
+  $("obStart").disabled = false; $("obStart").textContent = T("ob_start");
+  if (r.ok) {
+    obDismissed = true; $("obWrap").classList.remove("on");
+    show("chat"); toast(r.message); tick();
+  } else {
+    toast(r.message || "Failed to start");
+  }
+};
+function renderOnboarding() {
+  if (!S) return;
+  const showOb = Boolean(S.needs_onboarding) && !obDismissed;
+  $("obWrap").classList.toggle("on", showOb);
+  if (showOb) {
+    const sys = S.sys || {}, h = S.host || {}, a = S.auto_budget || {};
+    const ramGb = h.total_mib ? Math.round(h.total_mib / 1024) : "—";
+    const budGb = a.mib ? (a.mib / 1024).toFixed(1) : "7.4";
+    $("obHostPill").innerHTML = lang === "zh"
+      ? `检测到：<b>${esc(sys.chip || "Apple Silicon")}</b> · <b>${ramGb} GB</b> 统一内存 · 推荐自动预算 <b>${budGb} GB</b>`
+      : `Detected: <b>${esc(sys.chip || "Apple Silicon")}</b> · <b>${ramGb} GB</b> RAM · Auto budget <b>${budGb} GB</b>`;
+    if (S.settings && S.settings.model_dir && !$("obModelDir").value) {
+      $("obModelDir").value = S.settings.model_dir;
+      if (S.settings.draft_model) $("obDraftDir").value = S.settings.draft_model;
+    }
+  }
+}
+
 /* ---------- loop ---------- */
 function render() {
   if (!S) return;
+  renderOnboarding();
   const [ph, text] = phase();
   $("pill").className = "pill " + ph; $("pill").textContent = text;
   const canUnload = loaded() || S.engine.state === "error";

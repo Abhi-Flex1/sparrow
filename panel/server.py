@@ -42,7 +42,9 @@ DEFAULT_DRAFT_MODEL = os.environ.get("SPARROW_DRAFT_MODEL", "")
 DEFAULT_MMPROJ = os.environ.get("SPARROW_MMPROJ", "")
 
 CONTEXTS = ["16K", "32K", "64K", "96K", "128K", "256K"]
-SETTINGS = HERE / "settings.json"
+DATA_DIR = Path(os.environ["SPARROW_DATA_DIR"]).expanduser() if os.environ.get("SPARROW_DATA_DIR") else None
+SETTINGS = (DATA_DIR / "settings.json") if DATA_DIR else (HERE / "settings.json")
+LOG_DIR = (DATA_DIR / "logs") if DATA_DIR else (ROOT / "logs")
 DEFAULTS = {
     "model": DEFAULT_MODEL,
     "model_dir": DEFAULT_MODEL_DIR,
@@ -62,6 +64,7 @@ DEFAULTS = {
     "persistent_cache": True,
     "ahead_cap": 1,
     "vision": False,
+    "onboarded": False,
 }
 EFFORTS = ["", "none", "low", "high", "xhigh"]
 KV_FORMATS = ["int8", "nvfp4", "bf16", "q4_gs32_zpf16"]
@@ -111,6 +114,7 @@ def load_settings():
 
 
 def save_settings(s):
+    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
     SETTINGS.write_text(json.dumps(s, ensure_ascii=False, indent=2))
 
 
@@ -539,9 +543,9 @@ def do_load(cfg):
             return False, "Thinking token budget must be an integer or empty."
         if cfg.get("idle_release") and not re.fullmatch(r"\d+[smh]?|off", cfg["idle_release"]):
             return False, "Idle release format must look like 600, 10m, 1h, off, or empty."
+        cfg["onboarded"] = True
         save_settings(cfg)
-        log_dir = ROOT / "logs"
-        log_dir.mkdir(parents=True, exist_ok=True)
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
         engine.update(
             state="loading",
             config=cfg,
@@ -550,7 +554,7 @@ def do_load(cfg):
             started_at=time.time(),
             ready_at=None,
             active=None,
-            log_file=str(log_dir / f"sparrow-panel-{time.strftime('%Y%m%d-%H%M')}.log"),
+            log_file=str(LOG_DIR / f"sparrow-panel-{time.strftime('%Y%m%d-%H%M')}.log"),
         )
         requests.clear()
     threading.Thread(target=load_worker, args=(cfg,), daemon=True).start()
@@ -719,6 +723,11 @@ def state_json():
             "delta_max": DELTA_MAX,
             "sys": dict(sysinfo),
             "panel_started": PANEL_STARTED,
+            "needs_onboarding": (
+                not bool(s.get("onboarded"))
+                and e["state"] == "unloaded"
+                and not last_status["external"]
+            ),
         }
 
 
@@ -779,6 +788,8 @@ class Handler(BaseHTTPRequestHandler):
             cfg["thin_kv"] = bool(cfg.get("thin_kv", True))
             cfg["persistent_cache"] = bool(cfg.get("persistent_cache", True))
             cfg["vision"] = bool(cfg.get("vision"))
+            if "onboarded" in body:
+                cfg["onboarded"] = bool(body["onboarded"])
             try:
                 cfg["port"] = int(cfg["port"])
             except (TypeError, ValueError):
