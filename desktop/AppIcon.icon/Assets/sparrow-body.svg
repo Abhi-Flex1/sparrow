@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Minimalist ascending geometric Sparrow body (clean origami/Strata silhouette) -->
+  <path fill="#FFFFFF" fill-rule="evenodd" d="
+    M 205 745
+    C 288 535, 422 365, 598 298
+    C 662 274, 725 280, 772 308
+    L 842 332
+    L 752 384
+    C 748 518, 668 640, 524 704
+    C 418 750, 306 762, 205 745 Z
+    M 684 352
+    A 20 20 0 1 0 684 392
+    A 20 20 0 1 0 684 352 Z
+  "/>
+</svg>

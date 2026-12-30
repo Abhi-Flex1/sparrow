@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Strata emerald accent wing -->
+  <path fill="#2FC28A" d="
+    M 304 680
+    C 394 552, 514 470, 650 436
+    C 608 552, 512 642, 378 682
+    C 350 690, 324 689, 304 680 Z
+  "/>
+</svg>

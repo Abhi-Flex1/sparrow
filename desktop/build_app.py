@@ -46,86 +46,35 @@ def locate_standalone_python(override: str | None) -> Path:
     )
 
 
-def generate_app_icon(out_icns: Path) -> None:
-    """Generate a minimalist Strata-styled macOS AppIcon.icns using Pillow + iconutil."""
-    py_exe = locate_standalone_python(None) / "bin" / "python3"
-    with tempfile.TemporaryDirectory(prefix="sparrow-icon-") as tmp:
-        iconset = Path(tmp) / "AppIcon.iconset"
-        iconset.mkdir()
-        render_script = r"""
-import math, sys
-from pathlib import Path
-from PIL import Image, ImageDraw
-
-out_dir = Path(sys.argv[1])
-S = 1024
-img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-draw = ImageDraw.Draw(img)
-
-# Deep slate-to-emerald subtle Strata squircle background
-pad = 86
-box = [pad, pad, S - pad, S - pad]
-radius = 205
-
-bg = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-bdraw = ImageDraw.Draw(bg)
-for y in range(pad, S - pad):
-    t = (y - pad) / (S - 2 * pad)
-    r = int(18 + t * (16 - 18))
-    g = int(26 + t * (62 - 26))
-    b = int(30 + t * (48 - 30))
-    bdraw.line([(pad, y), (S - pad, y)], fill=(r, g, b, 255))
-
-mask = Image.new("L", (S, S), 0)
-mdraw = ImageDraw.Draw(mask)
-mdraw.rounded_rectangle(box, radius=radius, fill=255)
-img.paste(bg, (0, 0), mask)
-
-# Subtle emerald top glow ring
-ring = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-rdraw = ImageDraw.Draw(ring)
-rdraw.rounded_rectangle([pad + 4, pad + 4, S - pad - 4, S - pad - 4], radius=radius - 4, outline=(47, 194, 138, 120), width=6)
-img = Image.alpha_composite(img, ring)
-
-# Crisp geometric white sparrow emblem
-fg = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-fdraw = ImageDraw.Draw(fg)
-pts = [
-    (250, 710),
-    (360, 495),
-    (515, 360),
-    (660, 310),
-    (775, 338),
-    (685, 398),
-    (680, 505),
-    (590, 610),
-    (445, 675),
-    (250, 710),
-]
-fdraw.polygon(pts, fill=(244, 248, 246, 255))
-
-# Emerald wing accent cut
-wing = [
-    (340, 645),
-    (470, 520),
-    (605, 455),
-    (535, 575),
-    (420, 635),
-]
-fdraw.polygon(wing, fill=(47, 194, 138, 255))
-
-# Small eye dot
-fdraw.ellipse([645, 345, 667, 367], fill=(16, 40, 34, 255))
-
-img = Image.alpha_composite(img, fg)
-
-sizes = [16, 32, 64, 128, 256, 512]
-for sz in sizes:
-    img.resize((sz, sz), Image.LANCZOS).save(out_dir / f"icon_{sz}x{sz}.png")
-    img.resize((sz * 2, sz * 2), Image.LANCZOS).save(out_dir / f"icon_{sz}x{sz}@2x.png")
-"""
-        run([str(py_exe), "-c", render_script, str(iconset)])
-        run(["iconutil", "-c", "icns", str(iconset), "-o", str(out_icns)])
+def compile_app_icon(res_dir: Path, macos_min: str = "26.4") -> None:
+    """Compile desktop/AppIcon.icon into native macOS 26/27 Assets.car + AppIcon.icns via actool."""
+    env = os.environ.copy()
+    xcode = Path("/Applications/Xcode.app/Contents/Developer")
+    if xcode.exists() and not env.get("DEVELOPER_DIR"):
+        env["DEVELOPER_DIR"] = str(xcode)
+    icon_bundle = DESKTOP / "AppIcon.icon"
+    assert icon_bundle.is_dir(), f"Missing {icon_bundle}"
+    with tempfile.TemporaryDirectory(prefix="sparrow-actool-") as tmp:
+        run(
+            [
+                "xcrun",
+                "actool",
+                str(icon_bundle),
+                "--compile",
+                str(res_dir),
+                "--platform",
+                "macosx",
+                "--minimum-deployment-target",
+                macos_min,
+                "--app-icon",
+                "AppIcon",
+                "--output-partial-info-plist",
+                str(Path(tmp) / "icon.plist"),
+            ],
+            env=env,
+        )
+    assert (res_dir / "Assets.car").is_file(), "actool did not produce Assets.car"
+    assert (res_dir / "AppIcon.icns").is_file(), "actool did not produce AppIcon.icns"
 
 
 def build_swift_binary(out_bin: Path) -> None:
@@ -166,6 +115,8 @@ def write_info_plist(plist_path: Path, version: str) -> None:
   <key>CFBundleExecutable</key>
   <string>Sparrow</string>
   <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleIconName</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>{BUNDLE_ID}</string>
@@ -336,8 +287,8 @@ def main() -> None:
     print("1/5 Building native Swift binary...", flush=True)
     build_swift_binary(macos_dir / "Sparrow")
 
-    print("2/5 Generating Strata AppIcon.icns...", flush=True)
-    generate_app_icon(res_dir / "AppIcon.icns")
+    print("2/5 Compiling native macOS AppIcon (Assets.car + AppIcon.icns)...", flush=True)
+    compile_app_icon(res_dir)
     write_info_plist(contents / "Info.plist", args.version)
 
     print(f"3/5 Staging self-contained runtime + Python from {python_src}...", flush=True)
