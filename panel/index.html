@@ -359,6 +359,8 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
         <div class="ctl"><select class="input" name="prefill_swap" id="cSwap"><option value="1" data-t="opt_on_rec">On (recommended)</option><option value="0" data-t="opt_off">Off</option></select></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_thin_kv">Lossless thin-KV NVMe spill (H1): spills cold KV (>32K) to NVMe, freeing ~750 MiB for more resident experts and unlocking 256K context</span><br><code>SPLASH_THIN_KV</code></div>
         <div class="ctl"><select class="input" name="thin_kv" id="cThinKv"><option value="1" data-t="opt_on_rec">On (recommended)</option><option value="0" data-t="opt_off">Off</option></select></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_kv_fmt">KV cache format: int8 (default), nvfp4 (Qwen4 4-bit KV, ~1.7× context), q4_gs32_zpf16 (Muse Glimmer), or bf16</span><br><code>--kv-format</code></div>
+        <div class="ctl"><select class="input" name="kv_format" id="cKvFmt"><option value="int8" data-t="kv_int8">int8 (default)</option><option value="nvfp4" data-t="kv_nvfp4">nvfp4 (Qwen4 4-bit KV)</option><option value="bf16" data-t="kv_bf16">bf16 (full precision)</option><option value="q4_gs32_zpf16" data-t="kv_q4">q4_gs32_zpf16 (Muse Glimmer)</option></select></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_pcache">Persistent cold sessions (H2): keep SSD prefix & KV cache across restarts for ~1s long-context resume</span><br><code>--persistent-cache</code></div>
         <div class="ctl"><select class="input" name="persistent_cache" id="cPcache"><option value="1" data-t="opt_on_rec">On (recommended)</option><option value="0" data-t="opt_off">Off</option></select></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_mem">Memory budget: Auto sizes to macOS reclaimable headroom and steps down by 256 MiB if refused</span><br><code>--max-memory</code><div class="hint" id="autoHint" style="margin-top:4px"></div></div>
@@ -478,6 +480,8 @@ const I18N = {
     delta_p2: "δ adds a small logit bonus only during top-8 selection for resident experts; selected weights remain unbiased. At δ=0.3 on 16GB M3, decode hits ~93.6% cache and ~28–33 tok/s @ 16K while preserving 100-problem benchmark accuracy (90/100 vs 90/100).",
     cfg_swap: "Prefill↔Decode memory swap (Stage B3): loans idle prefill scratch to decode expert cache with zero extra peak RAM",
     cfg_thin_kv: "Lossless thin-KV NVMe spill (H1): spills cold KV (>32K) to NVMe, freeing ~750 MiB for more resident experts and unlocking 256K context",
+    cfg_kv_fmt: "KV cache format: int8 (default), nvfp4 (Qwen4 native 4-bit KV, ~1.7× context), q4_gs32_zpf16 (Muse Glimmer), or bf16",
+    kv_int8: "int8 (default)", kv_nvfp4: "nvfp4 (Qwen4 4-bit KV)", kv_bf16: "bf16 (full precision)", kv_q4: "q4_gs32_zpf16 (Muse Glimmer)",
     cfg_pcache: "Persistent cold sessions (H2): keep SSD prefix & KV cache across restarts for ~1s long-context resume",
     opt_on_rec: "On (recommended)", opt_off: "Off",
     cfg_mem: "Memory budget: Auto sizes to macOS reclaimable headroom and steps down by 256 MiB if refused",
@@ -586,6 +590,8 @@ const I18N = {
     delta_p2: "δ 仅在选 Top-8 时给常驻专家加小幅 logit 偏置，选中后权重仍按原分数计算。16GB M3 上 δ=0.3 时命中率达 ~93.6%、16K 速度达 ~28–33 tok/s，100 题智商基准与精确路由完全打平（90/100 vs 90/100）。",
     cfg_swap: "Prefill↔Decode 内存复用（阶段 B3）：decode 时将闲置 prefill 暂存区 1:1 借给专家缓存，零额外峰值内存",
     cfg_thin_kv: "无损超薄 KV 落盘（H1）：>32K 时冷 KV 落盘 NVMe，再抠出 ~750 MiB 给常驻专家，并解锁 256K 上下文",
+    cfg_kv_fmt: "KV Cache 格式：int8（默认）、nvfp4（Qwen4 原生 4-bit KV，多装约 1.7 倍上下文）、q4_gs32_zpf16（Muse Glimmer）或 bf16",
+    kv_int8: "int8（默认）", kv_nvfp4: "nvfp4（Qwen4 4-bit KV）", kv_bf16: "bf16（全精度）", kv_q4: "q4_gs32_zpf16（Muse Glimmer）",
     cfg_pcache: "持久化冷会话（H2）：重启或卸载引擎后保留 SSD 前缀与 KV 缓存，下次约 1 秒秒级续聊长文档",
     opt_on_rec: "开启（推荐）", opt_off: "关闭",
     cfg_mem: "内存预算：自动模式按 macOS 当前可腾出内存计算，若被拒则按 256 MiB 阶梯下调",
@@ -1017,6 +1023,7 @@ function fillCfg() {
   $("cDelta").value = s.cache_delta ?? 0.3; $("cDelta").max = S.delta_max || 1;
   $("cSwap").value = s.prefill_swap === false ? "0" : "1";
   $("cThinKv").value = s.thin_kv === false ? "0" : "1";
+  $("cKvFmt").value = s.kv_format || "int8";
   $("cPcache").value = s.persistent_cache === false ? "0" : "1";
   $("cVision").value = s.vision ? "1" : "0"; $("cMmproj").value = s.mmproj || "";
   $("cContext").value = s.context; $("cPort").value = s.port; $("cManual").value = s.manual_memory;
@@ -1031,6 +1038,7 @@ function cfgBody() {
     cache_delta: $("cDelta").value.trim() === "" ? 0 : Number($("cDelta").value),
     prefill_swap: $("cSwap").value === "1",
     thin_kv: $("cThinKv").value === "1",
+    kv_format: $("cKvFmt").value || "int8",
     persistent_cache: $("cPcache").value === "1",
     memory: memMode, manual_memory: $("cManual").value.trim(),
     context: $("cContext").value.trim().toUpperCase(), port: Number($("cPort").value),

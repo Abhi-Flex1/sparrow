@@ -134,8 +134,8 @@ Sparrow 在 Splash 1.9.2 原生 Metal 4 算子、DFlash2 推测解码与 SSD 流
 1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `sparrow-v1.9.2-sparrow.3-macos-arm64.tar.gz`。
 2. 解压并移除 macOS 隔离标记（社区自签名构建）：
    ```bash
-   tar -xzf sparrow-v1.9.2-sparrow.3-macos-arm64.tar.gz
-   cd sparrow-v1.9.2-sparrow.3
+   tar -xzf sparrow-v1.9.3-sparrow.1-macos-arm64.tar.gz
+   cd sparrow-v1.9.3-sparrow.1
    xattr -dr com.apple.quarantine .
    ```
 3. 启动 Web 控制与聊天面板：
@@ -166,8 +166,11 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
   --max-memory 7424M \
   --max-concurrent-requests 1 \
   --max-context 96K \
+  --kv-format int8 \
   --port 8000
 ```
+
+*（在 `Qwen4-35B-A3B` 上可传 `--kv-format nvfp4` 启用原生 4-bit KV 压缩，每 token 仅 `6,400 B` 对比 `int8` 的 `11,040 B`，同等 KV 空间多装约 1.7 倍上下文；也可以直接在 Web 控制面板里切换。）*
 
 如需离线加载本地 GGUF 与 DFlash2 草稿模型：
 
@@ -181,8 +184,11 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
   --max-memory 7424M \
   --max-concurrent-requests 1 \
   --max-context 96K \
+  --kv-format int8 \
   --port 8000
 ```
+
+*（在 `Qwen4-35B-A3B` 上可传 `--kv-format nvfp4` 启用原生 4-bit KV 压缩，每 token 仅 `6,400 B` 对比 `int8` 的 `11,040 B`，同等 KV 空间多装约 1.7 倍上下文；也可以直接在 Web 控制面板里切换。）*
 
 ---
 
@@ -200,6 +206,15 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
 | `SPLASH_AHEAD_CAP` | `1` | Decode 预读层数上限（`1` 在 16GB Mac 上速度最快、读盘最少）。 |
 | `SPLASH_LAYER_STATS` | `0` | 设为 `1` 可在退出时打印逐层 decode 专家命中统计。 |
 
+### KV Cache 格式支持（`--kv-format` / Web 面板可调）
+
+Sparrow 支持通过命令行 `--kv-format` 或 Web 面板「设置与关于 → KV Cache 格式」自定义 KV 缓存精度：
+
+- **`int8`（默认）**：全模型通用，精度与速度最均衡；配合 **H1 超薄 KV**，即使在 96K–256K 上下文下热 KV 也仅占 ~`162 MiB`。
+- **`nvfp4`（`Qwen4-35B-A3B` 原生 4-bit KV）**：对齐 Qwen4 训练期的 4-bit KV 格式，每 token 仅 `6,400 B`（`int8` 为 `11,040 B`），同等内存可多装约 **1.7 倍**上下文，适合 128K–256K+ 超长文档进一步压缩 KV 读取量。
+- **`q4_gs32_zpf16`**：`Muse Glimmer 1.5` 专用原生 4-bit KV 格式。
+- **`bf16`**：最高精度 16-bit KV（内存占用约为 `int8` 的 2 倍）。
+
 ---
 
 ## 实测与推荐模型（Hugging Face 下载地址）
@@ -210,7 +225,7 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
 |---|---|---|---:|---|
 | **主模型（实测推荐）** | `Qwen4-35B-A3B` **`AD-IQ2_XS`** GGUF（需下载同一行的 2 个分片：`00001-of-00002.gguf` 与 `00002-of-00002.gguf`） | [`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) | 约 22.6 GiB | 16GB Mac 上速度最优（16K Decode **28.2 tok/s**，短上下文 **37–38 tok/s**）。如需看图可额外下载同仓库的 `mmproj-Qwen4-35B-A3B-BF16.gguf`（约 861 MiB）；日常纯文本建议加 `--language-only` 以多留专家缓存。 |
 | **推测解码草稿模型（提速必备）** | `Qwen4-35B-A3B-DFlash2` | [`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) | 约 754 MiB | 使用 `--model` 启动时引擎会自动拉取；也可下载到本地目录后通过 `--draft-model` 指定离线运行。 |
-| **备选标准 GGUF** | `Qwen4-35B-A3B` GGUF（如 `IQ2_XS`、`UD-Q4_K_M` 等） | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) | 视量化而定 | 标准版量化权重，可直接用 `--model unsloth/Qwen4-35B-A3B-GGUF:<VARIANT>` 加载。 |
+| **Unsloth 全系列模型（原生一等支持）** | `Qwen4-35B-A3B` GGUF（`UD-IQ2_XXS`、`UD-IQ2_XS`、`UD-Q2_K_XL`、`UD-Q4_K_M` 等），以及 `Qwen3.6-35B-A3B`、`Qwen3.8-27B`、`Inkling-2-Mini`、`Mistral 5 Nano` | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) | 视量化而定 | 原生完整支持 Unsloth 全档位 GGUF（`UD-IQ1_S` ～ `UD-Q8_K_XL`）、MLX 与 NVFP4 权重；直接用 `--model unsloth/Qwen4-35B-A3B-GGUF:<VARIANT>` 即可自动拉取并匹配 DFlash2 草稿模型。 |
 
 - **16GB 使用建议**：保持 `--expert-file-cache` **关闭**——在 16GB Mac 存在系统 swap 时，关闭系统页缓存走直接读盘（`F_NOCACHE`）明显更快（实测 `27.56` vs `22.99 tok/s`）。
 
@@ -218,7 +233,7 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
 
 ## 上游 Splash 同步机制
 
-Sparrow 完整保留 `incoai/splash` 的 Git 历史，并将所有引擎改动维护为清晰可审阅的补丁（[patches/sparrow-1.9.2.patch](patches/sparrow-1.9.2.patch)）。每当官方 Splash 发布新版本时，仓库的自动化检查工作流会提醒同步，我们将把最新上游改动合入 Sparrow、完成精确性与 16GB 速度回归测试并发布对应新版本。
+Sparrow 完整保留 `incoai/splash` 的 Git 历史，并将所有引擎改动维护为清晰可审阅的补丁（[patches/sparrow-1.9.3.patch](patches/sparrow-1.9.3.patch)）。每当官方 Splash 发布新版本时，仓库的自动化检查工作流会提醒同步，我们将把最新上游改动合入 Sparrow、完成精确性与 16GB 速度回归测试并发布对应新版本。
 
 ---
 

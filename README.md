@@ -168,8 +168,11 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
   --max-memory 7424M \
   --max-concurrent-requests 1 \
   --max-context 96K \
+  --kv-format int8 \
   --port 8000
 ```
+
+*(Pass `--kv-format nvfp4` on `Qwen4-35B-A3B` for native 4-bit KV cache compression — `6,400 B/tok` vs `11,040 B/tok` in `int8`, ~1.7× more KV capacity; also configurable directly in the Web Control Panel.)*
 
 Or serving local GGUF + local DFlash2 draft offline:
 
@@ -183,8 +186,11 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
   --max-memory 7424M \
   --max-concurrent-requests 1 \
   --max-context 96K \
+  --kv-format int8 \
   --port 8000
 ```
+
+*(Pass `--kv-format nvfp4` on `Qwen4-35B-A3B` for native 4-bit KV cache compression — `6,400 B/tok` vs `11,040 B/tok` in `int8`, ~1.7× more KV capacity; also configurable directly in the Web Control Panel.)*
 
 Connect any OpenAI- or Anthropic-compatible client (Claude Code, OpenCode, Codex, Cursor, etc.) to:
 - OpenAI Base URL: `http://127.0.0.1:8000/v1`
@@ -206,6 +212,15 @@ Connect any OpenAI- or Anthropic-compatible client (Claude Code, OpenCode, Codex
 | `SPLASH_AHEAD_CAP` | `1` | Max decode read-ahead layers (`1` is fastest and lowest SSD wear on 16GB Macs). |
 | `SPLASH_LAYER_STATS` | `0` | Set to `1` to log per-layer decode expert miss/hit statistics on shutdown. |
 
+### KV Cache Formats (`--kv-format` / Web Panel)
+
+Sparrow supports customizable KV cache precision via `--kv-format` (CLI) or **Settings → KV cache format** in the Web Panel:
+
+- **`int8` (default)**: Best balance of speed and precision across all models; with **H1 thin-KV** active, hot KV stays at ~`162 MiB` even at 96K–256K.
+- **`nvfp4` (`Qwen4-35B-A3B` native 4-bit KV)**: Matches the 4-bit KV format Qwen4 was trained with (`6,400 B/tok` vs `11,040 B/tok` for `int8`, ~**1.7×** more context per GB, useful for ultra-long 128K–256K+ workloads).
+- **`q4_gs32_zpf16`**: Native 4-bit KV format for `Muse Glimmer 1.5`.
+- **`bf16`**: Full 16-bit precision KV cache (~2× memory vs `int8`).
+
 ---
 
 ## Tested & Recommended Models (Hugging Face)
@@ -216,7 +231,7 @@ All Sparrow `1.9.2` benchmarks above were measured with the exact models below:
 |---|---|---|---:|---|
 | **Target Model (Tested & Recommended)** | `Qwen4-35B-A3B` **`AD-IQ2_XS`** GGUF (2 shards: `...-00001-of-00002.gguf` & `...-00002-of-00002.gguf`) | [`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) | ~22.6 GiB | Fastest decode on 16GB Macs (`28.2 tok/s` @ 16K, `37–38 tok/s` short context). Optional `mmproj-Qwen4-35B-A3B-BF16.gguf` (~861 MiB) for vision; use `--language-only` for text-only to maximize resident experts. |
 | **Speculative Draft Model (Required for top speed)** | `Qwen4-35B-A3B-DFlash2` | [`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) | ~754 MiB | Auto-selected when using `--model`, or download locally and pass via `--draft-model`. |
-| **Alternative GGUF (Official/Unsloth)** | `Qwen4-35B-A3B` GGUF (`IQ2_XS` / `UD-Q4_K_M`, etc.) | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) | varies | Standard non-abliterated GGUF quantizations; works directly with `--model unsloth/Qwen4-35B-A3B-GGUF:<VARIANT>`. |
+| **Unsloth Models (First-Class Support)** | `Qwen4-35B-A3B` GGUF (`UD-IQ2_XXS`, `UD-IQ2_XS`, `UD-Q2_K_XL`, `UD-Q4_K_M`, etc.), plus `Qwen3.6-35B-A3B`, `Qwen3.8-27B`, `Inkling-2-Mini`, and `Mistral 5 Nano` | [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) | varies | Full native support for Unsloth GGUF (`UD-IQ1_S` through `UD-Q8_K_XL`), MLX, and NVFP4 checkpoints; works out-of-the-box with `--model unsloth/Qwen4-35B-A3B-GGUF:<VARIANT>` and auto-selects the matching DFlash2 draft. |
 
 - **Tip**: Leave `--expert-file-cache` **off** on 16GB Macs — under active macOS swap, direct uncached reads (`F_NOCACHE`) outperformed OS page cache (`27.56` vs `22.99 tok/s`).
 
@@ -224,7 +239,7 @@ All Sparrow `1.9.2` benchmarks above were measured with the exact models below:
 
 ## Upstream Splash Sync Policy
 
-Sparrow preserves upstream `incoai/splash` Git history and maintains its engine changes as a clean, auditable diff ([patches/sparrow-1.9.2.patch](patches/sparrow-1.9.2.patch)). When Splash releases a new version:
+Sparrow preserves upstream `incoai/splash` Git history and maintains its engine changes as a clean, auditable diff ([patches/sparrow-1.9.3.patch](patches/sparrow-1.9.3.patch)). When Splash releases a new version:
 
 1. Automated weekly workflow checks `incoai/splash` releases and opens a tracking issue.
 2. Sparrow rebases/merges the latest Splash tag, re-verifies `temperature=0` bit-exactness (`--verify-rows all`), re-runs 16K/32K 16GB benchmarks, and tags `v<splash-version>-sparrow.1`.

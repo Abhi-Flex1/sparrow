@@ -27,7 +27,7 @@ sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 import memory  # noqa: E402
 
-SPARROW_VERSION = "1.9.2-sparrow.3"
+SPARROW_VERSION = "1.9.3-sparrow.1"
 RELEASE_FILE = ROOT / "release.json"
 if RELEASE_FILE.is_file():
     try:
@@ -35,7 +35,7 @@ if RELEASE_FILE.is_file():
     except Exception:
         pass
 
-ENGINE_EXE = str(ROOT / "sparrow")
+ENGINE_EXE = os.environ.get("SPARROW_EXE", str(ROOT / "sparrow"))
 DEFAULT_MODEL = os.environ.get("SPARROW_MODEL", "unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS")
 DEFAULT_MODEL_DIR = os.environ.get("SPARROW_MODEL_DIR", "")
 DEFAULT_DRAFT_MODEL = os.environ.get("SPARROW_DRAFT_MODEL", "")
@@ -58,11 +58,13 @@ DEFAULTS = {
     "cache_delta": 0.3,
     "prefill_swap": True,
     "thin_kv": True,
+    "kv_format": "int8",
     "persistent_cache": True,
     "ahead_cap": 1,
     "vision": False,
 }
 EFFORTS = ["", "none", "low", "high", "xhigh"]
+KV_FORMATS = ["int8", "nvfp4", "bf16", "q4_gs32_zpf16"]
 DELTA_MAX = 1.0
 
 REFUSAL = "not enough free memory to start"
@@ -442,6 +444,8 @@ def load_worker(cfg):
             "--max-concurrent-requests", "1",
             "--max-context", cfg["context"],
         ]
+        if cfg.get("kv_format") and cfg["kv_format"] != "int8":
+            cmd += ["--kv-format", cfg["kv_format"]]
         if cfg.get("persistent_cache", True):
             cmd += ["--persistent-cache"]
         if cfg.get("default_effort"):
@@ -455,7 +459,7 @@ def load_worker(cfg):
         add_log(
             f"== panel: starting Sparrow {SPARROW_VERSION} "
             f"delta={env.get('SPLASH_CACHE_DELTA', '0')} swap={env['SPLASH_PREFILL_SWAP']} "
-            f"thin_kv={env['SPLASH_THIN_KV']} persistent={int(bool(cfg.get('persistent_cache', True)))} "
+            f"thin_kv={env['SPLASH_THIN_KV']} kv={cfg.get('kv_format', 'int8')} persistent={int(bool(cfg.get('persistent_cache', True)))} "
             f"cap={env.get('SPLASH_AHEAD_CAP', '1')} --max-memory {budget} --max-context {cfg['context']} "
             f"--port {cfg['port']} (reclaimable {host['reclaimable_mib']} MiB)"
         )
@@ -527,6 +531,8 @@ def do_load(cfg):
             return False, "Manual memory format must look like 7424M, 8G, or 8.5G."
         if not re.fullmatch(r"\d+[KM]?", cfg["context"]):
             return False, "Context format must look like 32K, 96K, or 65536."
+        if cfg.get("kv_format", "int8") not in KV_FORMATS:
+            return False, "KV cache format must be int8, nvfp4, bf16, or q4_gs32_zpf16."
         if cfg.get("default_effort", "") not in EFFORTS:
             return False, "Default reasoning effort must be none, low, high, xhigh, or empty."
         if cfg.get("thinking_budget") not in ("", None) and not re.fullmatch(r"\d+", str(cfg["thinking_budget"])):
@@ -766,6 +772,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError
             except (TypeError, ValueError):
                 return self.send(400, {"ok": False, "message": "Decode ahead cap must be an integer between 0 and 8."})
+            cfg["kv_format"] = (cfg.get("kv_format") or "int8").strip()
+            if cfg["kv_format"] not in KV_FORMATS:
+                return self.send(400, {"ok": False, "message": "KV cache format must be int8, nvfp4, bf16, or q4_gs32_zpf16."})
             cfg["prefill_swap"] = bool(cfg.get("prefill_swap", True))
             cfg["thin_kv"] = bool(cfg.get("thin_kv", True))
             cfg["persistent_cache"] = bool(cfg.get("persistent_cache", True))
