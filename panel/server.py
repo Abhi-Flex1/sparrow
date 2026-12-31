@@ -26,6 +26,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 import memory  # noqa: E402
+import agents  # noqa: E402
 
 SPARROW_VERSION = "1.9.3-sparrow.2"
 RELEASE_FILE = ROOT / "release.json"
@@ -1025,6 +1026,14 @@ def sampler():
         time.sleep(2)
 
 
+def _parse_context_tokens(ctx_str):
+    m = re.fullmatch(r"(\d+)([KM])?", str(ctx_str or "96K").strip().upper())
+    if not m:
+        return 98304
+    n = int(m.group(1))
+    return n * 1024 * 1024 if m.group(2) == "M" else n * 1024 if m.group(2) == "K" else n
+
+
 def state_json():
     host = memory.host_memory()
     auto, fits = memory.auto_budget(host["reclaimable_mib"], host=host)
@@ -1032,6 +1041,10 @@ def state_json():
         e = {k: v for k, v in engine.items() if k != "proc"}
         e["pid"] = engine["proc"].pid if engine["proc"] else None
         s = load_settings()
+        active_cfg = e.get("config") or s
+        st_sum = summarize(last_status["data"])
+        api_model = effective_api_model(active_cfg)
+        ctx_tokens = (st_sum and st_sum.get("context_tokens")) or _parse_context_tokens(active_cfg.get("context", "96K"))
         return {
             "version": SPARROW_VERSION,
             "engine": e,
@@ -1043,16 +1056,22 @@ def state_json():
                 "min": memory.MIN_BUDGET_MIB,
                 "max": memory.max_budget_for_host(host["total_mib"]),
             },
-            "status": summarize(last_status["data"]),
+            "status": st_sum,
             "external": last_status["external"],
             "status_port": last_status["port"],
             "history": list(history),
             "requests": list(requests),
             "contexts": CONTEXTS,
-            "model": (e.get("config") or s).get("model", DEFAULT_MODEL),
-            "api_model": effective_api_model(e.get("config") or s),
-            "api_model_aliases": parse_served_names((e.get("config") or s).get("served_model_name", ""))[0],
-            "api_key_enabled": bool((e.get("config") or s).get("api_key")),
+            "model": active_cfg.get("model", DEFAULT_MODEL),
+            "api_model": api_model,
+            "api_model_aliases": parse_served_names(active_cfg.get("served_model_name", ""))[0],
+            "api_key_enabled": bool(active_cfg.get("api_key")),
+            "agent_snippets": agents.agent_snippets(
+                int(active_cfg.get("port", 8000)),
+                api_model,
+                ctx_tokens,
+                active_cfg.get("api_key", ""),
+            ),
             "efforts": EFFORTS,
             "delta_max": DELTA_MAX,
             "sys": dict(sysinfo),
@@ -1103,6 +1122,36 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/pick-path":
             res = pick_native_path(body.get("kind", ""), body.get("initial", ""))
             return self.send(200 if res.get("ok") else 400, res)
+        if self.path == "/api/setup-agent":
+            agent = (body.get("agent") or "dsh").strip().lower()
+            if agent not in ("dsh", "deepseek-harness"):
+                return self.send(400, {"ok": False, "message": f"Unsupported auto-setup agent: {agent}"})
+            with lock:
+                cfg = engine["config"] or load_settings()
+                st_sum = summarize(last_status["data"])
+            port = int(cfg.get("port", 8000))
+            api_model = effective_api_model(cfg)
+            ctx_tokens = (st_sum and st_sum.get("context_tokens")) or _parse_context_tokens(cfg.get("context", "96K"))
+            try:
+                res = agents.apply_dsh_setup(
+                    f"http://127.0.0.1:{port}/v1",
+                    api_model,
+                    ctx_tokens,
+                    api_key=cfg.get("api_key", ""),
+                    dry_run=bool(body.get("dry_run", False)),
+                )
+                return self.send(200, res)
+            except Exception as e:
+                return self.send(500, {"ok": False, "message": str(e)})
+        if self.path == "/api/test-agent":
+            with lock:
+                cfg = engine["config"] or load_settings()
+            res = agents.run_agent_wire_test(
+                int(cfg.get("port", 8000)),
+                effective_api_model(cfg),
+                api_key=cfg.get("api_key", ""),
+            )
+            return self.send(200 if res.get("ok") else 502, res)
         if self.path in ("/api/load", "/api/reload", "/api/settings"):
             cfg = {**load_settings(), **{k: body[k] for k in DEFAULTS if k in body}}
             try:

@@ -19,9 +19,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Compile-check panel Python modules
+      - name: Compile-check panel & smoke Python modules
         run: |
-          python3 -m py_compile panel/server.py panel/memory.py
+          python3 -m py_compile panel/server.py panel/memory.py panel/agents.py dev/smoke_agents.py
           bash -n sparrow
       - name: Verify patch applies cleanly to upstream tag 1.9.3-m1
         run: |

@@ -145,9 +145,10 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
 
 *(Pass `--kv-format nvfp4` on `Qwen4-35B-A3B` for native 4-bit KV cache compression — `6,400 B/tok` vs `11,040 B/tok` in `int8`, ~1.7× more KV capacity; pass `--served-model-name <NAME> --announce-served-name` to customize the model name reported by `/v1/models` and API responses; pass `--api-key <KEY>` to require Bearer / `x-api-key` authentication (default: none). All three are also configurable directly in the Web Control Panel.)*
 
-Connect any OpenAI- or Anthropic-compatible client (Claude Code, OpenCode, Codex, Cursor, etc.) to:
+Connect any OpenAI- or Anthropic-compatible client (DeepSeek Harness, Claude Code, OpenCode, Codex, Cursor, etc.) to:
 - OpenAI Base URL: `http://127.0.0.1:8000/v1`
 - Anthropic Base URL: `http://127.0.0.1:8000`
+- One-click Agent Harness setup: run `./sparrow setup dsh` (writes `~/.dsh/cordis.patch.yml` with automatic backup for DeepSeek Harness `dsh 0.2+`), `./sparrow claude`, `./sparrow codex`, `./sparrow opencode`, or use **Settings → Connect your tools → One-click Agent Harness setup** in the Web Panel.
 
 ---
 
@@ -314,5 +315,6 @@ Sparrow is licensed under the **[Apache License 2.0](LICENSE)** (see [NOTICE](NO
 - **[Layr-Labs/mlxfast-qwen4-35b-a3b-engine](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine)** *(Yukon Qwen4-35B-A3B benchmark community, e.g. [#1100](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1100), [#1123](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1123), [#1148](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1148), [#1162](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1162))* — Inspired workspace/scratch memory reuse, KV reservation auditing (leading to **Stage B2** spill-reserve reclamation), and strict `temperature=0` bit-exactness verification discipline.
 - **[beamivalice/sushi](https://github.com/beamivalice/sushi) (`--expert-cache-bias`)** — Inspired our **cache-aware MoE decode routing (`SPLASH_CACHE_DELTA` / `SPLASH_CACHE_PREDICT`)**, adding a small selection-time logit bonus for experts already resident in unified memory while keeping selected weights unbiased.
 - **[erfanzar/inferrax](https://github.com/erfanzar/inferrax)** — Informed our comparative auditing of hard expert-cache ceilings, SLRU vs. ARC cache eviction, DFlash2 adaptive verification width, and deferred speculative rollback.
+- **[raullenchai/Rapid-MLX](https://github.com/raullenchai/Rapid-MLX)** *(Apache 2.0)* — Inspired Sparrow's one-click DeepSeek Harness (`dsh 0.2+` Cordis patch) & multi-agent setup (`panel/agents.py`), RAM-tiered onboarding presets, pre-release multi-protocol tool-calling smoke tests (`dev/smoke_agents.py`), and hybrid GDN/full-attention prefix-cache audit notes.
 - **Strata** — Visual design inspiration for Sparrow's standalone bilingual Web Control & Chat Panel (`panel/`).
 - **Model & Quantization Ecosystem** — **Qwen Team** ([`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B)), **AtomicChat** ([`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF)), **Inco / RadixArk / z-lab** ([`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2)), and **Unsloth**.

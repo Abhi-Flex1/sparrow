@@ -57,6 +57,24 @@ html.macos-app header.top { padding-left: 84px; user-select: none; -webkit-user-
 .ob-links { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line2); display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 12px; color: var(--muted); align-items: center; }
 .ob-links a { color: var(--accent); text-decoration: none; font-weight: 600; }
 .ob-links a:hover { text-decoration: underline; }
+.ob-tiers { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.ob-tier { border: 1.5px solid var(--line); background: var(--card); border-radius: 11px; padding: 9px 11px; cursor: pointer; text-align: left; transition: border-color .15s, background .15s; }
+.ob-tier:hover { border-color: var(--faint); }
+.ob-tier.on { border-color: var(--accent); background: var(--accent-soft); }
+.ob-tier-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--text); }
+.ob-tier-sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
+.ag-box { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line2); }
+.ag-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.ag-head h3 { margin: 0; font-size: 15px; }
+.ag-tabs { display: inline-flex; gap: 3px; padding: 3px; background: var(--bg); border: 1px solid var(--line); border-radius: 11px; flex-wrap: wrap; }
+.ag-tabs button { border: 0; background: none; padding: 5px 11px; border-radius: 8px; font-size: 12.5px; color: var(--muted); cursor: pointer; font-weight: 500; }
+.ag-tabs button.on { background: var(--card); color: var(--text); font-weight: 600; box-shadow: var(--shadow), 0 0 0 1px var(--line); }
+.ag-pre { background: var(--bg); border: 1px solid var(--line); border-radius: 11px; padding: 11px 13px; font: 12px/1.5 var(--mono); max-height: 240px; overflow: auto; white-space: pre; margin: 8px 0 10px; color: var(--text); }
+.ag-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ag-checks { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.ag-chk { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 9px; font-size: 12px; border: 1px solid var(--line); background: var(--bg); font-variant-numeric: tabular-nums; }
+.ag-chk.ok { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.ag-chk.bad { border-color: var(--bad); background: var(--bad-soft); color: var(--bad); }
 .ob-local { margin-top: 10px; display: none; gap: 8px; flex-direction: column; }
 .ob-opt.on .ob-local { display: flex; }
 .ob-local-row { display: flex; gap: 8px; align-items: center; }
@@ -470,7 +488,17 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
       <div class="ob-opts" id="obOpts">
         <div class="ob-opt on" data-mode="hf" tabindex="0">
           <div class="ob-opt-top"><b data-t="ob_hf_title">Auto-download Qwen4-35B-A3B (Recommended)</b><span class="badge" data-t="ob_zero_cfg">One-click</span></div>
-          <div class="ob-opt-sub" data-t="ob_hf_sub">Automatically fetches Unsloth UD-IQ2_XS (~22 GB) and DFlash2 draft from Hugging Face with live progress &amp; cancel support.</div>
+          <div class="ob-opt-sub" data-t="ob_hf_sub">Automatically picks the best quantization for your Mac's memory and fetches the matching DFlash2 draft with live progress &amp; cancel support.</div>
+          <div class="ob-tiers" id="obTiers" onclick="event.stopPropagation()">
+            <button type="button" class="ob-tier on" data-hf-model="unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS">
+              <div class="ob-tier-top"><span>UD-IQ2_XS</span><span class="badge" id="tierBadge16" data-t="ob_tier_16">16GB Rec</span></div>
+              <div class="ob-tier-sub" data-t="ob_tier_iq2_sub">~22 GB disk · ~6.5 GB RAM · fastest 96K–256K</div>
+            </button>
+            <button type="button" class="ob-tier" data-hf-model="unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M">
+              <div class="ob-tier-top"><span>UD-Q4_K_M</span><span class="badge" id="tierBadge24" data-t="ob_tier_24">24GB+ Rec</span></div>
+              <div class="ob-tier-sub" data-t="ob_tier_q4_sub">~35 GB disk · higher 4-bit precision</div>
+            </button>
+          </div>
           <div class="ob-links" id="obManualLinks" onclick="event.stopPropagation()"></div>
         </div>
         <div class="ob-opt" data-mode="local" tabindex="0">
@@ -540,6 +568,26 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
   <div class="card"><h2 data-t="model_engine">Model & engine</h2><div class="info" id="infoModel"></div></div>
   <div class="card"><h2 data-t="this_mac">This Mac</h2><div class="info" id="infoMac"></div></div>
   <div class="card"><h2 data-t="connect_tools">Connect your tools</h2><p class="lead" data-t="connect_lead">Any OpenAI- or Anthropic-compatible client works out of the box.</p><div class="info" id="infoConn"></div>
+    <div class="ag-box">
+      <div class="ag-head">
+        <h3 data-t="ag_title">One-click Agent Harness setup</h3>
+        <div class="ag-tabs" id="agTabs">
+          <button type="button" class="on" data-ag="dsh">DeepSeek Harness</button>
+          <button type="button" data-ag="claude">Claude Code</button>
+          <button type="button" data-ag="codex">Codex CLI</button>
+          <button type="button" data-ag="opencode">OpenCode</button>
+        </div>
+      </div>
+      <div class="hint" id="agDesc"></div>
+      <pre class="ag-pre" id="agCode"></pre>
+      <div class="ag-actions">
+        <button type="button" class="btn sm" id="agCopyBtn" data-t="ag_copy">Copy snippet</button>
+        <button type="button" class="btn sm primary" id="agApplyDsh" data-t="ag_write_dsh">Write ~/.dsh/cordis.patch.yml</button>
+        <button type="button" class="btn sm" id="agTestBtn" data-t="ag_test">Test API &amp; Tool Calling</button>
+        <span class="msgline" id="agMsg"></span>
+      </div>
+      <div class="ag-checks" id="agChecks"></div>
+    </div>
     <h3 style="margin:18px 0 6px;font-size:15px" data-t="effort_api_title">Per-request reasoning effort</h3>
     <p class="hint" style="margin:0 0 8px" data-t="effort_api_desc">Per-request settings take precedence over the default effort below. Qwen4 distinguishes four tiers.</p>
     <div class="tablewrap"><table class="eff"><thead><tr id="effHead"></tr></thead><tbody id="effBody"></tbody></table></div>
@@ -745,7 +793,17 @@ const I18N = {
     ob_sub: "Run Qwen4-35B-A3B locally in ~6.5 GB RAM while keeping Chrome, IDE, and everyday apps open.",
     ob_zero_cfg: "One-click",
     ob_hf_title: "Auto-download Qwen4-35B-A3B (Recommended)",
-    ob_hf_sub: "Automatically fetches Unsloth UD-IQ2_XS (~22 GB) and DFlash2 draft from Hugging Face with live progress & cancel support.",
+    ob_hf_sub: "Automatically selects the best quantization for your Mac's RAM tier and fetches DFlash2 draft with live progress & cancel support.",
+    ob_tier_16: "16GB Rec", ob_tier_24: "24GB+ Rec",
+    ob_tier_iq2_sub: "~22 GB disk · ~6.5 GB RAM · fastest 96K–256K",
+    ob_tier_q4_sub: "~35 GB disk · higher 4-bit precision",
+    ag_title: "One-click Agent Harness setup",
+    ag_copy: "Copy config / command", ag_write_dsh: "Write ~/.dsh/cordis.patch.yml", ag_writing: "Writing...",
+    ag_test: "Test API & Tool Calling", ag_testing: "Testing...",
+    ag_dsh_desc: "For DeepSeek Harness (dsh 0.2+, Node 22.15+). Click Write to merge Sparrow into ~/.dsh/cordis.patch.yml (backs up existing file automatically) & ~/.dsh/.credentials.yaml, then run `dsh web`.",
+    ag_claude_desc: "Connect Claude Code via Anthropic /v1/messages (isolated env — does not alter your default Anthropic login), or run `./sparrow claude` from CLI.",
+    ag_codex_desc: "Connect Codex CLI via OpenAI /v1/responses using Sparrow's current port, API model name, and key (or run `./sparrow codex`).",
+    ag_opencode_desc: "Save as opencode.json in your project (or run `./sparrow opencode` to launch with an isolated profile).",
     ob_links_html: 'Manual download: <a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">Hugging Face (GGUF)</a> · <a href="https://modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">ModelScope (GGUF)</a> · <a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2" target="_blank">DFlash2 Draft</a>',
     ob_local_title: "Use a local GGUF model on this Mac",
     ob_local_sub: "Already downloaded a Qwen4 GGUF folder or shard? Pick it directly with Finder.",
@@ -887,7 +945,17 @@ const I18N = {
     ob_sub: "只用约 6.5 GB 内存就能在 16GB Mac 上流畅运行 Qwen4-35B-A3B，无需关闭 Chrome、IDE 等日常软件。",
     ob_zero_cfg: "一键开箱",
     ob_hf_title: "自动下载 Qwen4-35B-A3B（小白推荐）",
-    ob_hf_sub: "首次加载自动从 Hugging Face 下载 Unsloth UD-IQ2_XS（约 22 GB）与 DFlash2 草稿模型，全程显示进度条且支持随时取消。",
+    ob_hf_sub: "根据你这台 Mac 的内存自动推荐最合适的量化档位，首次加载自动拉取模型与 DFlash2 草稿（支持进度条与随时取消）。",
+    ob_tier_16: "16GB 推荐", ob_tier_24: "24GB+ 推荐",
+    ob_tier_iq2_sub: "约 22 GB 磁盘 · ~6.5 GB 内存 · 极速 96K–256K",
+    ob_tier_q4_sub: "约 35 GB 磁盘 · 更高 4-bit 精度",
+    ag_title: "一键接入 Agent Harness",
+    ag_copy: "复制配置 / 命令", ag_write_dsh: "一键写入 ~/.dsh/cordis.patch.yml", ag_writing: "正在写入……",
+    ag_test: "测试 API 与工具调用", ag_testing: "正在测试……",
+    ag_dsh_desc: "适配 DeepSeek Harness（dsh 0.2+，需 Node 22.15+）。点「一键写入」会自动备份原配置并合并写入 ~/.dsh/cordis.patch.yml 与 .credentials.yaml，然后执行 `dsh web` 即可。",
+    ag_claude_desc: "通过 Anthropic /v1/messages 接入 Claude Code（环境变量隔离，不污染原有登录配置），或在命令行运行 `./sparrow claude`。",
+    ag_codex_desc: "通过 OpenAI /v1/responses 接入 Codex CLI（自动带入当前端口、自定义模型名与 API Key），或运行 `./sparrow codex`。",
+    ag_opencode_desc: "将下方 JSON 保存为项目下的 opencode.json，或直接在命令行运行 `./sparrow opencode` 启动。",
     ob_links_html: '也可手动下载：<a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">Hugging Face</a> · <a href="https://modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">ModelScope 魔搭社区（支持国内网络直连）</a> · <a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2" target="_blank">DFlash2 草稿</a>',
     ob_local_title: "选择本机已下载好的 GGUF 模型",
     ob_local_sub: "如果电脑里已经下好了 Qwen4 GGUF 模型文件夹或分片，直接用访达选中即可。",
@@ -1795,10 +1863,59 @@ function renderAbout() {
     row(T("c_builtin"), `<a href="${base}/" target="_blank" style="color:var(--accent)">${base}/</a>`),
     row(T("c_local"), esc(T("c_local_val"))),
   ].join("");
+  renderAgentHarness();
   const attMap = T("att_res");
   $("attBody").innerHTML = (e.attempts || []).map(t => `<tr><td>${t.time}</td><td>${esc(t.budget)}</td><td>${fmt(t.reclaimable_before)}</td><td>${t.refusals}</td><td>${fmt(t.reclaimable_at_refusal)}</td><td>${esc(attMap[t.result] || t.result)}</td></tr>`).join("")
     || `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">${esc(T("no_att"))}</td></tr>`;
 }
+
+/* ---------- one-click Agent Harness connect ---------- */
+let activeAgent = "dsh";
+function currentAgentText() {
+  const snips = (S && S.agent_snippets) || {};
+  const s = snips[activeAgent];
+  if (!s) return "";
+  if (activeAgent === "dsh") return `# ${s.install}\n# ${s.config_path}\n${s.config}\n# Run:\n${s.run}`;
+  if (activeAgent === "opencode") return `${s.config}\n\n# Or launch directly via CLI:\n# ${s.cli}`;
+  return `${s.run}\n\n# Or launch directly via CLI:\n# ${s.cli}`;
+}
+function renderAgentHarness() {
+  if (!$("agCode")) return;
+  document.querySelectorAll("#agTabs button").forEach(b => b.classList.toggle("on", b.dataset.ag === activeAgent));
+  $("agDesc").textContent = T("ag_" + activeAgent + "_desc");
+  $("agCode").textContent = currentAgentText();
+  $("agApplyDsh").style.display = activeAgent === "dsh" ? "" : "none";
+}
+$("agTabs").onclick = e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  activeAgent = b.dataset.ag;
+  renderAgentHarness();
+};
+$("agCopyBtn").onclick = () => {
+  const txt = currentAgentText();
+  if (!txt) return;
+  navigator.clipboard.writeText(txt).then(() => toast(T("copied")), () => toast(T("copy_fail")));
+};
+$("agApplyDsh").onclick = async () => {
+  $("agApplyDsh").disabled = true; $("agApplyDsh").textContent = T("ag_writing");
+  const r = await post("/api/setup-agent", {agent: "dsh"});
+  $("agApplyDsh").disabled = false; $("agApplyDsh").textContent = T("ag_write_dsh");
+  $("agMsg").textContent = r.message || "";
+  $("agMsg").className = "msgline " + (r.ok ? "ok" : "bad");
+  if (r.ok) toast(lang === "zh" ? "已写入 ~/.dsh/cordis.patch.yml" : "Wrote ~/.dsh/cordis.patch.yml");
+};
+$("agTestBtn").onclick = async () => {
+  $("agTestBtn").disabled = true; $("agTestBtn").textContent = T("ag_testing");
+  $("agMsg").textContent = ""; $("agChecks").innerHTML = "";
+  const r = await post("/api/test-agent", {});
+  $("agTestBtn").disabled = false; $("agTestBtn").textContent = T("ag_test");
+  $("agMsg").textContent = r.message || "";
+  $("agMsg").className = "msgline " + (r.ok ? "ok" : "bad");
+  $("agChecks").innerHTML = (r.checks || []).map(c =>
+    `<span class="ag-chk ${c.ok ? "ok" : "bad"}" title="${esc(c.detail || "")}">${c.ok ? "✓" : "✕"} ${esc(c.name)} · ${c.ms}ms</span>`
+  ).join("");
+};
 
 /* ---------- onboarding (2-step) & download progress ---------- */
 const PREVIEW = new URLSearchParams(location.search).get("preview");
@@ -1806,6 +1923,8 @@ const URL_LANG = new URLSearchParams(location.search).get("lang");
 if (URL_LANG && I18N[URL_LANG]) lang = URL_LANG;
 let obStep = PREVIEW === "ob2" || PREVIEW === "ob2-local" ? 2 : 1;
 let obMode = PREVIEW === "ob2-local" ? "local" : "hf";
+let obHfModel = "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS";
+let obTierTouched = false;
 let obDismissed = false;
 
 function syncOb() {
@@ -1813,7 +1932,11 @@ function syncOb() {
   $("obStep2").style.display = obStep === 2 ? "" : "none";
   document.querySelectorAll("#obLangGrid .ob-lang-card").forEach(el => el.classList.toggle("on", el.dataset.lang === lang));
   document.querySelectorAll("#obOpts .ob-opt").forEach(el => el.classList.toggle("on", el.dataset.mode === obMode));
+  document.querySelectorAll("#obTiers .ob-tier").forEach(el => el.classList.toggle("on", el.dataset.hfModel === obHfModel));
 }
+document.querySelectorAll("#obTiers .ob-tier").forEach(btn => {
+  btn.onclick = () => { obHfModel = btn.dataset.hfModel; obTierTouched = true; obMode = "hf"; syncOb(); };
+});
 document.querySelectorAll("#obLangGrid .ob-lang-card").forEach(btn => {
   btn.onclick = () => { lang = btn.dataset.lang; localStorage.setItem("lang", lang); applyLang(); syncOb(); };
 });
@@ -1838,7 +1961,7 @@ $("obPickDraft").onclick = async () => {
 function buildObPayload() {
   const payload = {onboarded: true};
   if (obMode === "hf") {
-    payload.model = "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS";
+    payload.model = obHfModel || "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS";
     payload.model_dir = "";
     payload.draft_model = "";
   } else {
@@ -1921,13 +2044,20 @@ function renderOnboarding() {
   const showOb = forceOb || (Boolean(S.needs_onboarding) && !obDismissed && PREVIEW !== "download");
   $("obWrap").classList.toggle("on", showOb);
   if (showOb) {
-    syncOb();
     const sys = S.sys || {}, h = S.host || {}, a = S.auto_budget || {};
-    const ramGb = h.total_mib ? Math.round(h.total_mib / 1024) : "16";
+    const ramGbNum = h.total_mib ? Math.round(h.total_mib / 1024) : 16;
+    if (!obTierTouched) {
+      obHfModel = ramGbNum >= 24 ? "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M" : "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS";
+    }
+    syncOb();
+    const ramGb = String(ramGbNum);
     const budGb = a.mib ? (a.mib / 1024).toFixed(1) : "7.4";
+    const tierNote = ramGbNum >= 24
+      ? (lang === "zh" ? "24GB+ 档 · 推荐 UD-Q4_K_M" : "24GB+ tier · UD-Q4_K_M rec.")
+      : (lang === "zh" ? "16GB 档 · 推荐 UD-IQ2_XS" : "16GB tier · UD-IQ2_XS rec.");
     $("obHostPill").innerHTML = lang === "zh"
-      ? `检测到：<b>${esc(sys.chip || "Apple Silicon")}</b> · <b>${ramGb} GB</b> 统一内存 · 推荐自动预算 <b>${budGb} GB</b>`
-      : `Detected: <b>${esc(sys.chip || "Apple Silicon")}</b> · <b>${ramGb} GB</b> RAM · Auto budget <b>${budGb} GB</b>`;
+      ? `检测到：<b>${esc(sys.chip || "Apple Silicon")}</b> · <b>${ramGb} GB</b> 统一内存 · 预算 <b>${budGb} GB</b> · ${esc(tierNote)}`
+      : `Detected: <b>${esc(sys.chip || "Apple Silicon")}</b> · <b>${ramGb} GB</b> RAM · Budget <b>${budGb} GB</b> · ${esc(tierNote)}`;
     if (S.settings && S.settings.model_dir && !$("obModelDir").value) {
       $("obModelDir").value = S.settings.model_dir;
       if (S.settings.draft_model) $("obDraftDir").value = S.settings.draft_model;

@@ -141,9 +141,10 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
 
 *（在 `Qwen4-35B-A3B` 上可传 `--kv-format nvfp4` 启用原生 4-bit KV 压缩，每 token 仅 `6,400 B` 对比 `int8` 的 `11,040 B`，同等 KV 空间多装约 1.7 倍上下文；传 `--served-model-name <自定义名> --announce-served-name` 可自定义 `/v1/models` 与 API 返回的模型显示名称；传 `--api-key <KEY>` 可启用自定义 API Key 鉴权（默认不设 Key）。以上三项均支持在 Web 控制面板的「设置与关于」中直接配置。）*
 
-任意 OpenAI / Anthropic 兼容客户端（Claude Code、OpenCode、Codex、Cursor 等）均可接入：
+任意 OpenAI / Anthropic 兼容客户端（DeepSeek Harness、Claude Code、OpenCode、Codex、Cursor 等）均可接入：
 - OpenAI Base URL：`http://127.0.0.1:8000/v1`
 - Anthropic Base URL：`http://127.0.0.1:8000`
+- 一键接入 Agent Harness：在命令行执行 `./sparrow setup dsh`（自动备份并写入 DeepSeek Harness `dsh 0.2+` 的 `~/.dsh/cordis.patch.yml`）、`./sparrow claude`、`./sparrow codex`、`./sparrow opencode`，或直接在 Web 面板「设置与关于 → 连接你的工具 → 一键接入 Agent Harness」中一键配置并测试工具调用。
 
 ---
 
@@ -307,5 +308,6 @@ Sparrow 持续对齐 **[paperniuk/splash](https://github.com/paperniuk/splash)**
 - **[Layr-Labs/mlxfast-qwen4-35b-a3b-engine](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine)** *（Yukon Qwen4-35B-A3B 社区优化赛，如 [#1100](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1100)、[#1123](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1123)、[#1148](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1148)、[#1162](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine/pull/1162) 等）* — 启发了大工作区内存复用、KV 预留审计（催生了 **阶段 B2** 闲置 spill 预留回收）以及严格的 `temperature=0` 逐位/逐字符一致性验收纪律。
 - **[beamivalice/sushi](https://github.com/beamivalice/sushi)（`--expert-cache-bias`）** — 启发了 **缓存优先 MoE 路由（`SPLASH_CACHE_DELTA` / `SPLASH_CACHE_PREDICT`）**，在 decode 选 Top-8 专家时略微偏向已常驻内存的专家，同时保持选中专家权重完全无偏。
 - **[erfanzar/inferrax](https://github.com/erfanzar/inferrax)** — 为专家缓存硬顶、SLRU 与 ARC 淘汰对比、DFlash2 自适应验证深度以及延迟回滚机制的源码核对提供了重要参考。
+- **[raullenchai/Rapid-MLX](https://github.com/raullenchai/Rapid-MLX)** *（Apache 2.0）* — 启发了 Sparrow 的一键接入 DeepSeek Harness（`dsh 0.2+` Cordis patch）与多 Agent 配置向导（`panel/agents.py`）、按本机内存自动分档推荐模型、发版前多协议工具调用冒烟测试（`dev/smoke_agents.py`）以及混合架构前缀缓存审计清单。
 - **Strata** — 为 Sparrow 独立双语 Web 控制与监控面板（`panel/`）提供了界面视觉布局灵感。
 - **模型与量化社区** — 感谢 **Qwen 团队**（[`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B)）、**AtomicChat**（[`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF)）、**Inco / RadixArk / z-lab**（[`incoai/Qwen4-35B-A3B-DFlash2`](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2)）与 **Unsloth**。

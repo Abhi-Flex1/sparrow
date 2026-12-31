@@ -41,6 +41,9 @@ Usage:
           --language-only --max-memory 7424M --max-context 96K \
           --max-concurrent-requests 1
 
+  ./sparrow setup <dsh|claude|codex|opencode> [--port 8000] [--dry-run]
+      Configure or print ready-to-run commands for Agent Harnesses (writes ~/.dsh/cordis.patch.yml for DeepSeek Harness).
+
   ./sparrow --version
   ./sparrow <splash-subcommand> [args...]
       Any standard Splash CLI command (e.g. opencode, claude, codex).
@@ -78,6 +81,15 @@ case "${1:-}" in
             ( sleep 1.2; open "http://127.0.0.1:$PORT" ) &
         fi
         exec "$PY" -I -B "$ROOT/panel/server.py" "$@"
+        ;;
+    setup)
+        shift
+        PY=$(command -v python3 || true)
+        if [ -z "$PY" ]; then
+            echo "Sparrow setup requires python3." >&2
+            exit 1
+        fi
+        exec "$PY" -I -B "$ROOT/panel/agents.py" "$@"
         ;;
 esac
 

@@ -110,3 +110,16 @@ All engine changes are exported cleanly in [patches/sparrow-1.9.2.patch](../patc
 - **Cache-aware MoE decode routing (`SPLASH_CACHE_DELTA`)**: Inspired by [beamivalice/sushi](https://github.com/beamivalice/sushi) (`--expert-cache-bias`)
 - **Cache eviction / speculative verify & rollback audit**: Informed by [erfanzar/inferrax](https://github.com/erfanzar/inferrax)
 - **Web UI design**: Inspired by Strata
+
+- **Agent Harness setup & hybrid prefix-cache audit**: Inspired by [`raullenchai/Rapid-MLX`](https://github.com/raullenchai/Rapid-MLX) (DeepSeek Harness `dsh 0.2+` Cordis patch integration, pre-release multi-protocol tool-calling smoke tests in `dev/smoke_agents.py`, and hybrid GDN/full-attention multi-turn prefix-cache audit discipline).
+
+---
+
+## Hybrid GDN + Full-Attention Multi-Turn Prefix Cache Audit Notes
+
+`Qwen4-35B-A3B` combines 30 GatedDeltaNet (recurrent state) layers with 10 full-attention KV layers. Unlike pure-attention KV caches, recurrent GDN state cannot be arbitrarily trimmed backward by a single token. Drawing from Rapid-MLX's 16–32GB agent-session prefix-cache analysis (`2026-09-27-agent-session-prefix-cache.md`), keep these four audit checks in mind when debugging unexpected `cached=0` re-prefills in long Agent Harness sessions (DeepSeek Harness, Claude Code, Codex, OpenCode):
+
+1. **Session state vs. cache budget**: Verify in the Monitor tab (`Prefix & session cache`) that `state_bytes + state_disk_bytes` fits cleanly without triggering immediate `state_evictions`.
+2. **Boundary-only snapshots vs. dual-entry eviction**: Multi-turn tool loops re-render the generation boundary every turn, so only message-boundary checkpoints are reusable; duplicate N-token full-prompt snapshots can evict the reusable boundary snapshot under tight LRU budgets.
+3. **Stable history rendering (`preserve_thinking`)**: Ensure the client does not mutate earlier turns or strip `reasoning_content` inconsistently mid-session, which invalidates GDN state from the first differing token onward.
+4. **Persistent cache flush on unload (`--persistent-cache`)**: Allow clean shutdown (`Unload` / `SIGINT`) rather than `SIGKILL` so SSD prefix state flushes completely for ~1 s cold resume.
