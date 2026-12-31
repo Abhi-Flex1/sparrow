@@ -571,7 +571,8 @@ ModelFiles readModelFiles(metal::MetalBackend &backend, const RuntimeResourcesCo
        .readers = readers,
        .weights = config.weights,
        .verifyRows = config.verifyRows,
-       .lanes = config.lanes});
+       .lanes = config.lanes,
+       .adapter = files.weights.adapter});
   files.geometry = model::targetGeometry(files.target);
   files.weights.loadedBytes += files.geometry.headNormBytes;
   return files;
@@ -897,7 +898,8 @@ RuntimeResources::create(const RuntimeResourcesConfig &config,
                                .readers = readers,
                                .weights = config.weights,
                                .verifyRows = config.verifyRows,
-                               .lanes = config.lanes});
+                               .lanes = config.lanes,
+                               .adapter = files.weights.adapter});
     requireLoadedModel(loaded);
     const std::chrono::duration<double> loading = AwakeClock::now() - started;
     logLine("Weights loaded in ", std::fixed, std::setprecision(2), loading.count(), " s.");

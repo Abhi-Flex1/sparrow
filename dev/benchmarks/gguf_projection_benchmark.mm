@@ -307,14 +307,22 @@ int main(int argc, char **argv) {
           decodeLinear(backend.capabilities(), Int8Activations::On, StepKind::Decode);
       // Linear refuses the matrix and int8 prefill tiles on other lanes.
       const bool quads = linear.calibration().matmulLanes == MatmulLanes::Quads;
+      const bool mma = linear.calibration().simdgroupMma;
       std::vector<Case> cases;
       for (const uint32_t rows : prefill ? rowCounts : std::vector<uint32_t>{}) {
         const LinearWorkload w{{N, K}, rows, epilogue};
         const LinearConfig policy = linear.plan(w, ring.front()).configuration();
-        const LinearConfig config{.tile = LinearTile::GgufPrefill};
-        if (!logits)
-          cases.push_back({"R" + std::to_string(rows), "prefill", Linear::plan(w, config, destination),
+        // Apple7/8's 64-row MMA tile also runs the vocabulary head.
+        const LinearConfig config{.tile = LinearTile::GgufPrefill, .mmaPrefill = mma};
+        if (!logits || mma)
+          cases.push_back({"R" + std::to_string(rows), mma ? "prefill64 S1" : "prefill", Linear::plan(w, config, destination),
                            config == policy, {}});
+        for (uint32_t splits = 2; mma && splits <= LinearConfig::kMaximumSplits; splits *= 2) {
+          if ((K / 32) % splits) continue;
+          const LinearConfig split{.tile = LinearTile::GgufPrefill, .splits = splits, .mmaPrefill = true};
+          cases.push_back({"R" + std::to_string(rows), "prefill64 S" + std::to_string(splits),
+                           Linear::plan(w, split, destination), split == policy, {}});
+        }
         if (!logits && quads && (bySegment || std::all_of(images.begin(), images.end(), [](const Image &i) {
               return quant_prefill_int8_inputs(i.format) != 0;
             }))) {
@@ -325,10 +333,11 @@ int main(int argc, char **argv) {
                            false, {}, true});
         }
         // Chunks the staged tile or its row groups hold (stagedRowGroups) on them too, at every split; a decode step's
-        // plan marked ^.
-        const LinearConfig decode = rows <= kMaximumStagedRows ? decodeLinear.plan(w, ring.front()).configuration()
-                                                               : LinearConfig{};
-        for (uint32_t splits = 1; rows <= kMaximumStagedRows && splits <= LinearConfig::kMaximumSplits; splits *= 2) {
+        // plan marked ^. Apple7/8's staged MMA tile holds up to kMaximumMmaStagedRows.
+        const uint32_t stagedRows = mma ? kMaximumMmaStagedRows : kMaximumStagedRows;
+        const LinearConfig decode = rows <= stagedRows ? decodeLinear.plan(w, ring.front()).configuration()
+                                                       : LinearConfig{};
+        for (uint32_t splits = 1; rows <= stagedRows && splits <= LinearConfig::kMaximumSplits; splits *= 2) {
           if (!stagedTakesSplits(K, splits)) continue;
           const LinearConfig staged{.tile = LinearTile::GgufStaged, .splits = splits};
           if (!quads)
@@ -371,9 +380,9 @@ int main(int argc, char **argv) {
           if (hyper) addHyper("prefill", whole);
           else cases.push_back({line, "prefill", Linear::plan(w, whole, destination), whole == policy, {}});
         }
-        // The column tile at every K split that keeps a group per simdgroup.
+        // The column tile unsplit, and at every K split that keeps a group per simdgroup.
         for (uint32_t splits = 1; rows <= GGUF_COLUMN_ROWS && splits <= LinearConfig::kMaximumSplits &&
-                                  K / 32 >= splits * GGUF_COLUMN_SPLITS;
+                                  (splits == 1 || K / 32 >= splits * GGUF_COLUMN_SPLITS);
              splits *= 2) {
           const LinearConfig column{.tile = LinearTile::GgufColumn, .splits = splits,
                                     .oneGateUpPass = pairGate != nullptr};
@@ -397,6 +406,16 @@ int main(int argc, char **argv) {
           cases.push_back({line, "matrix S" + std::to_string(splits), Linear::plan(w, matrix, destination),
                            matrix == policy, {}});
         }
+        // Apple7/8 run the 64-row MMA tile past the rows their staged and register tiles hold.
+        if (mma && rows > std::max(kMaximumMmaStagedRows, kMaximumRegisterRows)) {
+          for (uint32_t splits = 1; splits <= LinearConfig::kMaximumSplits; splits *= 2) {
+            if ((K / 32) % splits) continue;
+            const LinearConfig mma64{.tile = LinearTile::GgufPrefill, .splits = splits, .mmaPrefill = true};
+            cases.push_back({line, "mma64 S" + std::to_string(splits), Linear::plan(w, mma64, destination),
+                             mma64 == policy, {}});
+          }
+          continue;
+        }
         for (const LinearTile tile : {LinearTile::GgufRegister, LinearTile::GgufStaged})
           for (uint32_t splits = 1; splits <= LinearConfig::kMaximumSplits; splits *= 2) {
             const bool registerTile = tile == LinearTile::GgufRegister;
@@ -415,10 +434,17 @@ int main(int argc, char **argv) {
               addHyper("staged S" + std::to_string(splits), {.tile = tile, .splits = splits});
               continue;
             }
-            const LinearConfig config{.tile = tile, .splits = splits};
+            // Apple7/8's register tile reads an fp32 table; their policy's one-pass gate/up runs beside it (register_gu),
+            // and its eight-row Q4_K kernels (register_q4k8) under the policy's own configuration.
+            const LinearConfig config{.tile = tile, .splits = splits, .fp32Table = registerTile && mma};
             if (registerTile || (!quads && rows <= kMaximumStagedRows))
               cases.push_back({line, std::string(registerTile ? "register" : "staged") + " S" + std::to_string(splits),
                                Linear::plan(w, config, destination), config == policy, {}});
+            if (config.fp32Table && policy.tile == tile && policy.splits == splits && policy != config)
+              cases.push_back({line,
+                               std::string(policy.oneGateUpPass ? "register_gu" : "register") +
+                                   (policy.eightRowQ4k ? "_q4k8" : "") + " S" + std::to_string(splits),
+                               Linear::plan(w, policy, destination), true, {}});
             // A rotated PQ2_0 projection's int8 tiles at the same plan, a gate/up pair's also in one pass.
             if (!rotated || registerTile || !decodeInt8TakesSplits(K, splits)) continue;
             for (const bool onePass : {false, true}) {
@@ -438,6 +464,7 @@ int main(int argc, char **argv) {
                                            [&](const std::string &x) { return c.label.rfind(x, 0) == 0; });
         });
       }
+      if (cases.empty()) throw std::invalid_argument("no projection plan to measure for these rows");
       // Buffers of the widest plan; the scratch of the plan that needs the most.
       LinearScratchSize size;
       uint64_t rows = 0;
@@ -469,7 +496,7 @@ int main(int argc, char **argv) {
       PreparedInput table;
       const Case *widest = nullptr;
       for (const Case &c : cases)
-        if (c.plan.input() == LinearInput::Table16 && (!widest || c.plan.storageRows() > widest->plan.storageRows()))
+        if (isTable16(c.plan.input()) && (!widest || c.plan.storageRows() > widest->plan.storageRows()))
           widest = &c;
       if (widest) {
         CommandGraph graph;
@@ -486,8 +513,8 @@ int main(int argc, char **argv) {
                                               ? residual : MetalBuffer{},
                               .gateScratch = gate, .scratch = scratch,
                               .prepared = c.codes ? PreparedInput{input, int8PrefillInput(images.back().format)}
-                                          : c.plan.input() == LinearInput::Table16 ? table
-                                                                                   : PreparedInput{}};
+                                          : isTable16(c.plan.input()) ? table
+                                                                      : PreparedInput{}};
         const uint32_t step = epilogue == LinearEpilogue::GateUp ? 2 : 1;
         for (uint32_t i = 0; i < copies / step; ++i, next += step) {
           if (c.apart) {

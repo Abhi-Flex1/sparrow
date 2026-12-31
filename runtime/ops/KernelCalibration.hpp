@@ -157,6 +157,8 @@ struct AttentionCalibration final {
   uint32_t cores = 0;
   // Repeated here because the attention plans see only this row.
   MatmulLanes matmulLanes = MatmulLanes::Quads;
+  // Apple7/8: decode steps of relative attention over INT8 pages with bf16 queries run the register tile.
+  bool registerRelative = false;
 };
 
 struct MoeCalibration final {
@@ -170,6 +172,9 @@ struct MoeCalibration final {
   uint32_t partedDownFromRows = kNever;
   // The rows from which oQh experts run strips of 32 columns on 32-row tiles.
   uint32_t trellisWideRows = kNever;
+  // A prefill chunk of a block with a gate softcap runs 8-row expert tiles while an expert averages at most this many
+  // routes.
+  uint32_t softcapPrefillSmallTileRoutes = 1;
 };
 
 struct GdnKernelCalibration final {
@@ -201,6 +206,9 @@ struct KernelCalibration final {
   MessageGateCalibration messageGate;
   // Bytes a second of a plain read, for all cores; 0 for a device that reports no core count.
   uint64_t memoryBytesPerSecond = 0;
+  // Apple7/8: the staged, prefill and expert tiles run on simdgroup MMA kernels, as their matmul2d runs far below that
+  // rate, and the register tile over an fp32 table (Apple7Selection.hpp).
+  bool simdgroupMma = false;
 
   [[nodiscard]] static KernelCalibration of(const DeviceCapabilities &device) noexcept;
 };
@@ -360,6 +368,8 @@ inline constexpr uint32_t kMatrixMoeChainedRows = 256, kApple10GridChainedRows =
 inline constexpr uint32_t kApple11PartedDownFromRows = 2;
 // Rows. Apple10 keeps the narrower strips.
 inline constexpr uint32_t kApple11TrellisWideRows = 128;
+// M1 alone; M2 keeps one route.
+inline constexpr MoeCalibration kApple7Moe{.softcapPrefillSmallTileRoutes = 4};
 
 // ---- The DFlash2 draft --------------------------------------------------------
 
@@ -395,8 +405,11 @@ inline constexpr MessageGateCalibration kApple9MessageGate = [] {
 inline KernelCalibration KernelCalibration::of(const DeviceCapabilities &device) noexcept {
   const uint32_t cores = device.plannedGpuCores();
   const GpuClass gpu = device.gpuClass();
-  const MatmulLanes lanes = gpu == GpuClass::Apple9 ? MatmulLanes::Pairs : MatmulLanes::Quads;
-  AttentionCalibration attention = gpu != GpuClass::Apple9 ? kApple10Attention : kApple9Attention;
+  // Apple7/8 have no neural accelerators and emulate matmul2d: they take Apple9's layout, so no kernel that needs quads
+  // runs there.
+  const MatmulLanes lanes =
+      gpu == GpuClass::Apple9 || gpu == GpuClass::Apple7 ? MatmulLanes::Pairs : MatmulLanes::Quads;
+  AttentionCalibration attention = lanes == MatmulLanes::Quads ? kApple10Attention : kApple9Attention;
   attention.cores = cores;
   attention.matmulLanes = lanes;
   MoeCalibration moe;
@@ -405,6 +418,12 @@ inline KernelCalibration KernelCalibration::of(const DeviceCapabilities &device)
     moe.gridChainedRows = gpu == GpuClass::Apple11 ? kApple11GridChainedRows : kApple10GridChainedRows;
     moe.partedDownFromRows = gpu == GpuClass::Apple11 ? kApple11PartedDownFromRows : 1;
     if (gpu == GpuClass::Apple11) moe.trellisWideRows = kApple11TrellisWideRows;
+  }
+  if (gpu == GpuClass::Apple7) {
+    attention.registerRelative = true;
+    return {cores, lanes, kApple9Projection, kFloatTile, kApple9DenseTile, attention,
+            device.appleGpuFamily == 7 ? kApple7Moe : moe, kApple9Gdn, kApple9MessageGate, device.memoryBytesPerSecond,
+            true};
   }
   if (gpu != GpuClass::Apple9)
     return {cores, lanes,

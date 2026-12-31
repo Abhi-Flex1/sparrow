@@ -35,6 +35,9 @@ struct Inkling2LoopScratch final {
   metal::MetalBuffer tape;
   metal::MetalBuffer attentionCounters;
   metal::MetalBuffer biasTables;
+  // A LoRA adapter's low-rank rows, [rows][QwenTargetGeometry::loraRank] fp32;
+  // empty without an adapter.
+  metal::MetalBuffer lora;
   // The rows each plane of `stack` and `previous` holds.
   uint32_t planeRows = 0;
 };

@@ -20,11 +20,26 @@ struct DenseTile final {
 constexpr DenseTile kEight{64, 64, 8, "dense_linear_m64n64s8"};
 constexpr DenseTile kSquare{64, 64, 4, "dense_linear_m64n64s4"};
 constexpr DenseTile kPair{64, 64, 2, "dense_linear_m64n64s2"};
+// Apple7/8's, on simdgroup MMA kernels.
+constexpr DenseTile kMmaSmall{8, 64, 2, "dense_linear_mma_m8n64"};
+constexpr DenseTile kMmaMedium{16, 64, 2, "dense_linear_mma_m16n64"};
+constexpr DenseTile kMma{64, 128, 8, "dense_linear_mma_m64n128"};
+constexpr DenseTile kMmaWide{32, 256, 8, "dense_linear_mma_m32n256"};
+constexpr uint32_t kMmaWideInputs = 4096;
 constexpr uint32_t kRowTile = 64;
 
 // Two simdgroups a tile, 32 rows of 64 columns each, read the least from memory for a product; more a tile keep more of
 // them in flight on a small grid.
-const DenseTile &tileOf(const KernelCalibration &calibration, uint32_t rows, uint32_t outputs) noexcept {
+const DenseTile &tileOf(const KernelCalibration &calibration, uint32_t rows, uint32_t outputs,
+                        uint32_t inputs) noexcept {
+  if (calibration.simdgroupMma) {
+    const auto groups = [&](const DenseTile &tile) {
+      return ((uint64_t{rows} + tile.rows - 1) / tile.rows) * (outputs / tile.columns);
+    };
+    if (groups(kMmaSmall) <= 24ull * calibration.cores) return kMmaSmall;
+    if (groups(kMmaMedium) <= 128ull * calibration.cores) return kMmaMedium;
+    return inputs >= kMmaWideInputs && outputs % kMmaWide.columns == 0 ? kMmaWide : kMma;
+  }
   const DenseTileCalibration &d = calibration.denseTile;
   // In half 64 x 64 tiles, as the thresholds count.
   const uint64_t halves = 2 * uint64_t{(rows + kRowTile - 1) / kRowTile} * (outputs / 64);
@@ -51,6 +66,15 @@ const char *epilogueSuffix(DenseEpilogue epilogue) noexcept {
   return "";
 }
 
+// Inkling's FFN has kernels of its shape on Apple7/8.
+std::string pipelineOf(const DenseTile &tile, uint32_t outputs, uint32_t inputs, DenseEpilogue epilogue) {
+  if (&tile == &kMma && inputs == 1024 && outputs == 4096 && epilogue == DenseEpilogue::GeluErf)
+    return "dense_linear_mma_inkling_ffn_up";
+  if (&tile == &kMmaWide && inputs == 4096 && outputs == 1024 && epilogue == DenseEpilogue::ScaledResidual)
+    return "dense_linear_mma_inkling_ffn_down_scaled_residual";
+  return std::string(tile.name) + epilogueSuffix(epilogue);
+}
+
 bool storesFloat32(DenseEpilogue epilogue) noexcept {
   return epilogue == DenseEpilogue::Residual || epilogue == DenseEpilogue::ScaledResidual;
 }
@@ -65,7 +89,7 @@ struct Columns final {
 
 void addFloat(metal::CommandGraph &graph, const KernelCalibration &calibration, const metal::MetalBuffer &weight,
               uint32_t outputs, const Columns &c) {
-  const DenseTile &tile = tileOf(calibration, c.rows, outputs);
+  const DenseTile &tile = tileOf(calibration, c.rows, outputs, c.inputSize);
   const DenseTileCalibration &caches = calibration.denseTile;
   const uint32_t columns = DenseLinear::kOutputMultiple,
                  fit = std::max(caches.cachedWeights / (c.inputSize * 2) / columns, 1U) * columns,
@@ -75,13 +99,18 @@ void addFloat(metal::CommandGraph &graph, const KernelCalibration &calibration, 
     metal::BufferList buffers{c.input, weight.from(uint64_t{first} * c.inputSize * 2), c.bias.from(uint64_t{first} * 2),
                               c.output.from(first * outputBytes)};
     if (c.epilogue == DenseEpilogue::ScaledResidual) buffers.push_back(c.scale.from(uint64_t{first} * 2));
-    graph.add(std::string(tile.name) + epilogueSuffix(c.epilogue), std::move(buffers),
+    graph.add(pipelineOf(tile, outputs, c.inputSize, c.epilogue), std::move(buffers),
               DenseLinearParams{c.rows, c.outputSize, c.inputSize, 0},
               {(c.rows + tile.rows - 1) / tile.rows, std::min(run, outputs - first) / tile.columns, 1},
               {tile.simdgroups * 32, 1, 1});
   }
   // The tiles other row counts take.
-  if (graph.preparesAlternates())
+  if (graph.preparesAlternates() && calibration.simdgroupMma) {
+    for (const DenseTile *other : {&kMmaSmall, &kMmaMedium, &kMma, &kMmaWide})
+      if (other != &tile &&
+          (other != &kMmaWide || (c.inputSize >= kMmaWideInputs && outputs % kMmaWide.columns == 0)))
+        graph.alternate(pipelineOf(*other, outputs, c.inputSize, c.epilogue));
+  } else if (graph.preparesAlternates())
     for (const DenseTile *other : {&kEight, &kSquare, &kPair})
       if (other != &tile && (other != &kPair || calibration.denseTile.pairFromHalves != kNever))
         graph.alternate(std::string(other->name) + epilogueSuffix(c.epilogue));
@@ -99,9 +128,10 @@ void addPlanes(metal::CommandGraph &graph, const std::string &name, const Quanti
 DenseLinear::DenseLinear(const DeviceCapabilities &device) noexcept : calibration_(KernelCalibration::of(device)) {}
 
 // Quantized projections never take int8 inputs: rounding a vision tower's inputs so moves its embeddings too far.
-std::string DenseLinear::kernel(uint32_t rows, uint32_t outputSize, DenseEpilogue epilogue, uint32_t format) const {
+std::string DenseLinear::kernel(uint32_t rows, uint32_t outputSize, uint32_t inputSize, DenseEpilogue epilogue,
+                                uint32_t format) const {
   if (format == QuantizedSegment::kFloat32)
-    return std::string(tileOf(calibration_, rows, outputSize).name) + epilogueSuffix(epilogue);
+    return pipelineOf(tileOf(calibration_, rows, outputSize, inputSize), outputSize, inputSize, epilogue);
   return std::string("gguf_prefill_") + kQuantFormats[format].name + "_dense" + epilogueSuffix(epilogue);
 }
 
@@ -158,7 +188,7 @@ void DenseLinear::add(metal::CommandGraph &graph, const DenseWeights &weights, u
                           rows,
                           epilogue};
     if (tensor.isFloat()) addFloat(graph, calibration_, tensor.plane0, tensor.outputSize, columns);
-    else addPlanes(graph, kernel(rows, tensor.outputSize, epilogue, tensor.formatId), tensor, columns);
+    else addPlanes(graph, kernel(rows, tensor.outputSize, inputSize, epilogue, tensor.formatId), tensor, columns);
     column += tensor.outputSize;
   }
 }

@@ -2,11 +2,13 @@
 
 // What a model's weights take, sized from its files before it loads: what always loads, and each part that may stream.
 
+#include "AppleSevenEight.hpp"
 #include "model/GgufImage.hpp"
 #include "model/ModelDescriptor.hpp"
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -30,10 +32,13 @@ struct StreamableWeights final {
   bool tableLoads = false;
   // Why the table cannot stream; it is then among loadedBytes.
   std::string tableRefusal;
+  // The same sidecar (or its absence) must reach the load we sized.
+  std::optional<Inkling2LoopAdapter> adapter = {};
 };
 
 // Planned from the metadata alone; a part `streams` does not let stream is among the images that load.
 [[nodiscard]] StreamableWeights streamableWeights(const std::filesystem::path &root,
-                                                  const ModelDescriptor &descriptor, gguf::PlanOptions streams);
+                                                  const ModelDescriptor &descriptor, gguf::PlanOptions streams,
+                                                  bool apple7Or8 = metal::hostUsesApple7Or8());
 
 } // namespace splash::model

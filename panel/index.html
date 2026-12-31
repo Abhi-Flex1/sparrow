@@ -1769,7 +1769,7 @@ function renderAbout() {
   $("infoModel").innerHTML = [
     row(T("m_model"), esc(cfg.model || S.model)),
     ...(apiModel && apiModel !== (cfg.model || S.model) ? [row(T("m_api_model"), esc(apiModel))] : []),
-    row(T("m_engine"), `Sparrow ${esc(S.version || "")} (Splash 1.9.3 base)`),
+    row(T("m_engine"), `Sparrow ${esc(S.version || "")} (Splash 1.9.3-m1 · M1–M6)`),
     row(T("m_routing"), esc(routingTxt)),
     row(T("m_ctx"), st ? `${fmt(st.context_tokens)} tokens` : `${esc(cfg.context)}`),
     row(T("m_budget"), e.budget ? `${esc(e.budget)} (${cfg.memory === "auto" ? T("mem_auto") : T("mem_manual")})` : "—"),

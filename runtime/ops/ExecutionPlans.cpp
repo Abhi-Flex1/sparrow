@@ -20,7 +20,8 @@ ExecutionPlans::ExecutionPlans(const DeviceCapabilities &device, Int8Activations
     : taken_(std::make_shared<Int8PathsTaken>()), linear_(device, int8Activations, StepKind::Prefill, taken_),
       decodeLinear_(device, int8Activations, StepKind::Decode, taken_),
       draftLinear_(device, Int8Activations::Off, StepKind::Prefill),
-      draftDecodeLinear_(device, Int8Activations::Off, StepKind::Decode) {}
+      draftDecodeLinear_(device, Int8Activations::Off, StepKind::Decode),
+      attentionTile_(calibration().simdgroupMma ? AttentionTile::Register : AttentionTile::Mpp) {}
 
 std::string ExecutionPlans::activationsDescription(kv::Layout layout, uint32_t queryHeads, uint32_t contextTokens,
                                                    std::span<const AttentionVariant> paged,
@@ -68,8 +69,9 @@ std::vector<uint32_t> ExecutionPlans::prefillRowClasses(std::optional<std::pair<
                                                         bool hyperNorms) const {
   std::vector<uint32_t> first;
   // Past its decode tiles' rows a chunk runs the kernels of the chunk of the most rows.
-  const uint32_t decodeRows =
-      calibration().matmulLanes == MatmulLanes::Quads ? kMaximumDecodeTileRows : kMaximumStagedRows;
+  const uint32_t decodeRows = calibration().matmulLanes == MatmulLanes::Quads || calibration().simdgroupMma
+                                  ? kMaximumDecodeTileRows
+                                  : kMaximumStagedRows;
   uint32_t lastProjections = 0;
   std::pair<uint32_t, bool> lastNorm{};
   // What names the expert passes' pipelines; warmup also runs a chunk of the most rows.
@@ -139,7 +141,7 @@ std::vector<uint32_t> ExecutionPlans::decodeRowClasses(uint32_t mostRows,
 
 std::vector<uint32_t> ExecutionPlans::betweenRowClasses(bool trellis) const {
   std::vector<uint32_t> between;
-  if (calibration().matmulLanes == MatmulLanes::Quads) return between;
+  if (calibration().matmulLanes == MatmulLanes::Quads || calibration().simdgroupMma) return between;
   for (const auto &[first, last] : {std::pair{kMaximumRegisterRows + 1, kMaximumDecodeTileRows},
                                     {kMaximumDecodeTileRows + 1, trellis ? kMaximumDecodeTileRows : kMaximumStagedRows}})
     for (uint32_t rows = stagedTileRows(first) + 1; stagedTileRows(rows) < stagedTileRows(last);
@@ -150,9 +152,9 @@ std::vector<uint32_t> ExecutionPlans::betweenRowClasses(bool trellis) const {
 
 AttentionPlan ExecutionPlans::attention(std::span<const kv::ChunkedPrefillParams> sequences, uint32_t queryHeads,
                                         kv::Layout layout, AttentionWorkspace capacity, StepKind step,
-                                        AttentionVariant variant) const {
+                                        AttentionVariant variant, uint64_t pieceWork) const {
   return PagedAttention::plan(sequences, queryHeads, layout, calibration().attention, linear_.int8Activations(),
-                              capacity, step, variant);
+                              capacity, step, variant, attentionTile_, pieceWork);
 }
 
 // For each lane and KV head. Fixed, as the attention model that picks other splits does not cover the draft's ring.
@@ -160,7 +162,13 @@ constexpr uint32_t kDraftAttentionSplits = 4;
 
 DraftAttentionPlan ExecutionPlans::draftAttention(DraftAttentionShape shape,
                                                  uint32_t lanes) const {
-  return DraftAttention::plan(shape, lanes, kDraftAttentionSplits);
+  if (!calibration().simdgroupMma || shape.rows != SPLASH_DRAFT_QUERY_ROWS)
+    return DraftAttention::plan(shape, lanes, kDraftAttentionSplits);
+  // Apple7/8's tile runs half as many threads: a lone request's grid that leaves cores idle takes twice the splits.
+  const uint32_t groups = draft_query_groups(shape.queryHeads, shape.rows);
+  const bool idle = lanes == 1 && uint64_t{groups} * kDraftAttentionSplits < calibration().cores;
+  return DraftAttention::plan(shape, lanes, idle ? 2 * kDraftAttentionSplits : kDraftAttentionSplits,
+                              DraftAttentionTile::K64);
 }
 
 uint32_t ExecutionPlans::draftSelectorShards(uint32_t lanes, uint32_t positions) const {
@@ -176,7 +184,8 @@ GdnPrefillPlan ExecutionPlans::gdnPrefill(const GdnShape &shape) const {
   const bool accelerators = calibration().matmulLanes == MatmulLanes::Quads;
   // Counts products in turn: a core keeps two value heads resident at 28 products a block, or one halved at 16.
   const auto waves = [&](uint32_t headsPerCore) { return (shape.valueHeads - 1) / (headsPerCore * cores) + 1; };
-  return {std::max(2 * SPLASH_GDN_BLOCK_ROWS, cores), accelerators, accelerators && waves(1) * 16 < waves(2) * 28};
+  return {std::max(2 * SPLASH_GDN_BLOCK_ROWS, cores), accelerators, accelerators && waves(1) * 16 < waves(2) * 28,
+          calibration().simdgroupMma};
 }
 
 uint32_t ExecutionPlans::hyperNormGroupRows(uint32_t rows) const {

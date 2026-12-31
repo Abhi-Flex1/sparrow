@@ -132,6 +132,7 @@ struct Case final {
   ops::AttentionVariant variant;
   // INT8 pages then score INT8 queries in every split.
   bool int8Queries;
+  bool registerTile;
   uint32_t lanes;
   uint32_t rows;
   std::vector<uint32_t> histories;
@@ -200,11 +201,12 @@ Case makeCase(metal::MetalBackend &backend, kv::Format format, bool int8Queries,
   }
   const auto spread = HostKvExtents::spread(allPages + 2);
   const std::vector<uint32_t> ids = HostKvExtents::mixedPages(spread, allPages, histories[0] + rows + lanes);
-  Case data{layoutOf(format), variant, int8Queries, lanes, rows, histories,
+  Case data{layoutOf(format), variant, int8Queries, backend.capabilities().appleGpuFamily < 9, lanes, rows, histories,
             HostKvExtents(backend, layoutOf(format, kLayer + 1), spread.extentPages, spread.extents),
             {}, {}, {}, 0, kFamily.sinks ? zeroed(backend, kQueryHeads * sizeof(float)) : metal::MetalBuffer{}};
   data.layer = data.pool.layer(kLayer);
-  data.parts = backend.capabilities().gpuClass() != GpuClass::Apple9;
+  // Apple7/8's register tile runs a chunk in tiles, as Apple9's.
+  data.parts = !data.registerTile && backend.capabilities().gpuClass() != GpuClass::Apple9;
   for (uint32_t head = 0; kFamily.sinks && head < kQueryHeads; ++head)
     contents<float>(data.sinks)[head] = sinkOf(head);
   const bool quantized = format == kv::Format::Int8;
@@ -510,7 +512,7 @@ ops::AttentionPlan planOf(const Case &data, const Staging &staging, ops::StepKin
       sequencesOf(data, staging), kQueryHeads, data.layout,
       test::onCores(data.attention(), step == ops::StepKind::Prefill ? data.cores : 32), ops::Int8Activations::On,
       ops::PagedAttention::workspace(data.lanes * ops::kAttentionSequenceSplits, kQueryHeads, data.layout), step,
-      data.variant);
+      data.variant, data.registerTile ? ops::AttentionTile::Register : ops::AttentionTile::Mpp);
 }
 
 std::pair<metal::CommandGraph, ops::PreparedInput> encode(const Case &data, const Staging &staging,
@@ -578,7 +580,9 @@ void checkPlan(const Case &data, const Staging &staging, const ops::AttentionPla
   require(plan.sinks == kFamily.sinks &&
               plan.splitPipeline() ==
                   "attention_" + (data.int8Queries ? std::string("q8q") : format) +
-                      (laneParts && step == ops::StepKind::Decode ? "_lanes" : "_split") + suffix &&
+                      (data.registerTile                              ? "_split_sgf"
+                       : laneParts && step == ops::StepKind::Decode ? "_lanes"
+                                                                      : "_split") + suffix &&
               plan.reducePipeline() == "attention_reduce" + suffix + sinks,
           "the plan names another variant's kernels");
   const bool listed = step == ops::StepKind::Decode;
@@ -601,8 +605,11 @@ void checkPlan(const Case &data, const Staging &staging, const ops::AttentionPla
   for (uint32_t lane = 0; lane < data.lanes; ++lane) {
     const auto pages = static_cast<uint32_t>(pagesOf(data, staging, lane));
     const uint32_t own = listed ? std::min(pages, kv::kAttentionMaximumSplits)
-                                : test::attentionSplits(staging.rows, data.histories[lane] + staging.first, false,
-                                                        data.variant.windowTokens);
+                                : data.registerTile
+                                    ? test::registerAttentionSplits(staging.rows, data.histories[lane] + staging.first,
+                                                                    kKvHeads, data.cores, data.variant.windowTokens)
+                                    : test::attentionSplits(staging.rows, data.histories[lane] + staging.first, false,
+                                                            data.variant.windowTokens);
     require(plan.sequences()[lane].splits == own && (!listed || plan.stepSplits()->pages[lane] == pages),
             "a lane's splits are not its rows' and window's");
   }
@@ -1373,6 +1380,7 @@ void checkProjection(metal::MetalBackend &backend, kv::Format format, bool rotat
 
 // A row's position times each pair's inverse frequency, up to the KV ceiling.
 void checkRopeTables(metal::MetalBackend &backend) {
+  const bool precise = ops::KernelCalibration::of(backend.capabilities()).simdgroupMma;
   const std::vector<uint32_t> positions{0, 1, 511, 512, 4097, 262143, kv::kMaximumLogicalTokens - 1};
   const auto rows = uint32_t(positions.size());
   const metal::MetalBuffer targetPositions = zeroed(backend, rows * 3 * 4);
@@ -1384,12 +1392,14 @@ void checkRopeTables(metal::MetalBackend &backend) {
   const metal::MetalBuffer draft = zeroed(backend, SPLASH_DRAFT_ROPE_PAIRS * 4);
   metal::CommandGraph graph;
   ops::RoPE::addTables(graph, targetPositions, draft, inverse, draft, cosine, sine, draft, draft, {rows, 0, 1.0F},
-                       2048, kRotaryPairs);
-  require(graph.dispatches().size() == 1 && graph.dispatches()[0].pipelineName == "rope_build_tables_p64",
+                       2048, precise, kRotaryPairs);
+  const char *pipeline = backend.capabilities().appleGpuFamily < 9 ? "rope_build_tables_p64_precise"
+                                                                  : "rope_build_tables_p64";
+  require(graph.dispatches().size() == 1 && graph.dispatches()[0].pipelineName == pipeline,
           "tables of 64 pairs run another kernel");
   rejects([&] {
     ops::RoPE::addTables(graph, targetPositions, draft, inverse, draft, cosine, sine, draft, draft, {rows, 0, 1.0F},
-                         2048, 48);
+                         2048, precise, 48);
   }, "no RoPE table kernel for the target's rotary pairs", "tables of pairs no kernel builds were accepted");
   static_cast<void>(backend.submitCommandAsync(graph.dispatches()).wait());
   double largest = 0;
@@ -1570,7 +1580,11 @@ int main(int argc, char **argv) {
     std::cout << "output rows: every row and last rows of chunks, and lanes' with Table16 PASS\n";
     for (const auto &[format, int8Queries] : {std::pair{kv::Format::Int8, false}, std::pair{kv::Format::Int8, true},
                                               std::pair{kv::Format::BFloat16, false}}) {
-      // On either side of a window and of a page, and one chunk again as several.
+      if (int8Queries && backend.capabilities().appleGpuFamily < 9) continue;
+      // Prefill tiles whose rows straddle their window's start: from the
+      // history's start, after a cached prefix on either side of a window
+      // and of a page, and long chunks after a long prefix, whose first tiles
+      // read none of the pages below their windows; a chunk again as several.
       checkPrefill(backend, format, int8Queries, kWindowed, 0, 2048);
       checkPrefill(backend, format, int8Queries, kWindowed, kWindow / 2, 2048);
       for (const uint32_t history : {31U, 32U, kWindow - 1, kWindow, kWindow + 1, kWindow + 32})
@@ -1593,15 +1607,19 @@ int main(int argc, char **argv) {
         for (const uint32_t cores : {1U, 16U})
           checkGatedRows(backend, format, int8Queries, ops::StepKind::Prefill, cores);
     }
-    for (const bool int8Queries : {false, true})
+    // Apple7/8's register tile has no INT8 query codes.
+    for (const bool int8Queries : {false, true}) {
+      if (int8Queries && backend.capabilities().isApple7Or8()) continue;
       for (const uint32_t cores : {1U, 16U}) checkNonFiniteQueries(backend, int8Queries, ops::StepKind::Prefill, cores);
+    }
     for (const bool parts : {false, true}) {
-      if (parts && backend.capabilities().gpuClass() == GpuClass::Apple9) break;
+      const bool apple7Or8 = backend.capabilities().isApple7Or8();
+      if (parts && (apple7Or8 || backend.capabilities().gpuClass() == GpuClass::Apple9)) break;
       laneParts = parts;
       std::cout << "decode lanes in " << (parts ? "parts" : "tiles") << '\n';
       if (kKvHeads == 2) checkLanes(backend, kv::Format::Q4, false);
       checkLanes(backend, kv::Format::Int8, false);
-      checkLanes(backend, kv::Format::Int8, true);
+      if (!apple7Or8) checkLanes(backend, kv::Format::Int8, true);
       checkLanes(backend, kv::Format::BFloat16, false);
     }
     std::cout << "attention variants: PASS\n";

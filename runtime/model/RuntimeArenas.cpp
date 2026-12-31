@@ -2,6 +2,7 @@
 #include "model/RuntimeArenas.hpp"
 
 #include "metal/abi/DraftAttention.h"
+#include "ops/AneFfn.hpp"
 #include "ops/PagedAttention.hpp"
 #include "ops/DraftSelector.hpp"
 #include "ops/Sampling.hpp"
@@ -143,6 +144,9 @@ std::array<uint64_t, prefillTensorCount> prefillTensorBytes(const RuntimeGeometr
   ops::LinearScratchSize linear;
   for (const auto &projection : geometry.target.prefillProjections)
     linear.include(operators.linear().scratchSize(projection, rows));
+  if (geometry.target.ffnKind == QwenFfnKind::Dense)
+    for (const auto &projection : geometry.target.gateUpProjections)
+      linear.include(ops::AneFfn::prefillScratchSize(operators.linear(), projection, rows));
   const auto &draft = geometry.draft;
   for (const ops::ProjectionShape projection :
        {ops::ProjectionShape{draft.hiddenSize, draft.targetHiddenSize()}, {draft.contextKvSize(), draft.hiddenSize}})

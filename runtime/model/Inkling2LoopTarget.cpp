@@ -3,6 +3,7 @@
 #include "model/Inkling2Loop.hpp"
 #include "ops/AneFfn.hpp"
 #include "ops/BlockResidualMix.hpp"
+#include "ops/InklingLora.hpp"
 #include "ops/MessageGate.hpp"
 #include "ops/Normalization.hpp"
 #include "ops/RowCopy.hpp"
@@ -35,7 +36,8 @@ Inkling2LoopTarget::Inkling2LoopTarget(const Inkling2LoopWeights &weights, const
                                        metal::MetalBackend &backend, const ops::ExecutionPlans &operators,
                                        uint32_t prefillChunks)
     : QwenTarget(weights, geometry, backend, operators), weights_(weights), schedule_(weights.layout.schedule()),
-      steps_(geometry_, schedule_, backend, prefillChunks) {
+      steps_(geometry_, schedule_, backend, prefillChunks),
+      attention_(weights.loraRank ? &Inkling2LoopTarget::addAttention<true> : &Inkling2LoopTarget::addAttention<false>) {
   static_assert(!Inkling2LoopLayout{}.relativeAttention().empty(),
                 "the layout states the attention its target's layers run");
   requireLayers(schedule_.applications(), schedule_.applications());
@@ -149,7 +151,7 @@ void Inkling2LoopTarget::addPrefillLayer(PrefillStep &step, uint32_t application
   const metal::MetalBuffer input = rows(step, schedule_.input(application));
   // Drafts read the rows passed into an application, not the mixes its norms read of them.
   addDraftCapture(step, application, input);
-  addAttention(step, application, addMixerInputs(step, application, input));
+  (this->*attention_)(step, application, addMixerInputs(step, application, input));
   const ops::ShortConvBuffers convolution{.input = b.attentionOutput,
                                           .taps = layer.mixer.outputConvolution,
                                           .residual = schedule_.boundary(application) ? metal::MetalBuffer{} : input,
@@ -251,17 +253,32 @@ void Inkling2LoopTarget::addGates(const PrefillStep &step, uint32_t application,
                         operators_.messageGate(inputs[0].weights.down.formatId, count, step.rows));
 }
 
-// A decode step projects one row's keys and values side by side (keyValueProjection), each the bits of its own.
+// Attends a prompt sequence's history through the command's reads of spilled
+// K/V (QwenTarget::addPrefillMixer) and a decode lane's from its pages, which
+// this target's dense layout never spills, by one kernel
+// (ops::RelativeAttention::addAttention), after a dispatch that stores the rows'
+// K/V where that kernel does not (RelativeAttentionPlan::storesApart). A decode
+// step projects the keys and values of one row (a sliding layer's but where
+// messages gate its inputs apart) side by side as one projection
+// (keyValueProjection), each the bits of its own, in one dispatch from one
+// prepared input on every tile but the staged tile of several row groups.
+// The keys' and the values' convolutions share a dispatch
+// (ops::ShortConvolution::addConvolutionPair), each the bits of its own.
+template <bool Adapted>
 void Inkling2LoopTarget::addAttention(PrefillStep &step, uint32_t application,
                                       const std::array<metal::MetalBuffer, 3> &inputs) const {
   const uint32_t weightLayer = schedule_.weightLayer(application);
-  const Inkling2LoopAttentionWeights &mixer = weights_.layers[weightLayer].mixer;
+  const Inkling2LoopLayerWeights &layer = weights_.layers[weightLayer];
+  const Inkling2LoopAttentionWeights &mixer = layer.mixer;
   const QwenTargetPrefillBuffers &b = step.buffers;
   const Inkling2LoopScratch &s = step.scratch;
   const ops::Linear &linear = this->linear(step);
   const bool full = schedule_.full(application);
   const uint32_t rows = step.rows, kvLayer = step.attentionLayer++, kvWidth = schedule_.kvWidth;
   linear.addProjection(step.graph, inputs[0], mixer.inputProjection, b.fullPacked, rows, b.linearScratch);
+  if constexpr (Adapted)
+    addAdapter(step, layer.loraQ, inputs[0], b.fullPacked, geometry_.hiddenSize, weights_.layout.attentionWidth,
+               mixer.inputProjection.outputSize);
   ops::ShortConvBuffers keys{.input = s.keys, .taps = mixer.keyConvolution, .output = s.convolvedKeys};
   ops::ShortConvBuffers values{.input = s.values, .taps = mixer.valueConvolution, .output = s.convolvedValues};
   const std::optional<ops::Projection> &keyValues = keyValues_[weightLayer];
@@ -274,6 +291,12 @@ void Inkling2LoopTarget::addAttention(PrefillStep &step, uint32_t application,
   } else {
     linear.addProjection(step.graph, inputs[1], mixer.key, s.keys, rows, b.linearScratch);
     linear.addProjection(step.graph, inputs[2], mixer.value, s.values, rows, b.linearScratch);
+  }
+  if constexpr (Adapted) {
+    addAdapter(step, layer.loraK, inputs[1], keys.input, geometry_.hiddenSize, kvWidth,
+               keys.inputStride ? keys.inputStride : kvWidth);
+    addAdapter(step, layer.loraV, inputs[2], values.input, geometry_.hiddenSize, kvWidth,
+               values.inputStride ? values.inputStride : kvWidth, values.inputColumn);
   }
   const ops::ShortConvShape kv{.channels = kvWidth, .dynamicHeads = full ? geometry_.attentionKvHeads : 0};
   if (full) {
@@ -312,6 +335,17 @@ void Inkling2LoopTarget::addAttention(PrefillStep &step, uint32_t application,
   linear.add(step.graph,
              {.input = b.attentionHidden, .output = b.attentionOutput, .scratch = b.linearScratch, .prepared = gated},
              mixer.outputProjection, outputPlan);
+  if constexpr (Adapted)
+    addAdapter(step, layer.loraO, b.attentionHidden, b.attentionOutput, weights_.layout.attentionWidth,
+               geometry_.hiddenSize, geometry_.hiddenSize);
+}
+
+void Inkling2LoopTarget::addAdapter(const PrefillStep &step, const std::optional<Inkling2LoopLora> &adapter,
+                                    const metal::MetalBuffer &input, const metal::MetalBuffer &output, uint32_t from,
+                                    uint32_t to, uint32_t stride, uint32_t column) const {
+  if (adapter)
+    ops::addInklingLora(step.graph, input, adapter->a, adapter->b, step.scratch.lora, output, step.rows,
+                 {from, to, stride, column, adapter->rank, adapter->scale});
 }
 
 std::vector<ops::ShortConvCapture> Inkling2LoopTarget::convolutionCaptures(const PrefillStep &step) {

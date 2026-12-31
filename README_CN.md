@@ -6,8 +6,8 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
-  <a href="https://github.com/incoai/splash/releases/tag/1.9.3"><img src="https://img.shields.io/badge/upstream-Splash%201.9.3-1aa874.svg" alt="Upstream Splash" /></a>
-  <a href="#21-运行要求"><img src="https://img.shields.io/badge/platform-Apple%20Silicon%20(16GB%20Mac)-black.svg" alt="Platform" /></a>
+  <a href="https://github.com/paperniuk/splash/releases/tag/1.9.3-m1"><img src="https://img.shields.io/badge/upstream-Splash%201.9.3--m1-1aa874.svg" alt="Upstream Splash 1.9.3-m1" /></a>
+  <a href="#21-运行要求"><img src="https://img.shields.io/badge/platform-Apple%20Silicon%20M1--M6%20(16GB%20Mac)-black.svg" alt="Platform" /></a>
 </p>
 
 <p align="center">
@@ -17,7 +17,7 @@
 **Sparrow** 是一款专门针对 **16GB 统一内存 Apple Silicon Mac** 深度优化的本地推理引擎与 Web 控制台，面向 **`Qwen4-35B-A3B`** 模型的长上下文日常本地推理——**无需清空后台软件，也能流畅高速运行**。
 
 > **上游致谢与说明**
-> - **底层推理引擎**：源自 **[Splash](https://github.com/incoai/splash)**（Apache 2.0 协议），当前已同步至 **`Splash 1.9.3`**（同步获得 Mistral 5 Nano 支持、更低短上下文 TTFT、加密 SSD 缓存与 FP32 Qwen 线性注意力衰减修复）；后续上游 Splash 发布新版本时，Sparrow 也会持续同步更新。
+> - **底层推理引擎**：源自 **[incoai/splash](https://github.com/incoai/splash)** 与 **[paperniuk/splash](https://github.com/paperniuk/splash)**（均为 Apache 2.0 协议），当前已同步至 **`paperniuk/splash 1.9.3-m1`**（包含官方 `Splash 1.9.3` 全部特性，并集成 Apple7/8 原生 Metal 算子以提供 **M1/M2 实验性支持**）；后续上游同步将持续对齐 `paperniuk/splash` 的 `1.9.x-m1` 版本。
 > - **前端 Web UI**：零外部依赖的轻量控制与聊天面板（`panel/`，默认英文，支持右上角一键切换简体中文），界面布局参考 **Strata** 设计风格。
 
 ## 目录
@@ -59,14 +59,16 @@
 
 ### 2.1 运行要求
 
-- **硬件**：Apple Silicon **M3 及以上芯片**（继承自 Splash 的 Metal 4 / MPP 算子），专为 **16GB 统一内存** 优化（同样适用于 24GB+ Mac）。
+- **硬件**：
+  - **Apple Silicon M3 / M4 / M5+（Apple9+）**：完整实测验证、主力推荐（Metal 4 / MPP 算子），专为 **16GB 统一内存** 优化（同样适用于 24GB+ Mac）。
+  - **Apple Silicon M1 / M2（Apple7/8）— *Beta / 实验性支持***：基于 `paperniuk/splash` 的 Apple7/8 原生 `simdgroup_matrix` 算子，已整合进同一份通用二进制与 `Sparrow.dmg` 中（一份安装包同时兼容 M1–M6）。由于作者当前主力验证机为 M3，M1/M2 标注为 **Beta / 实验性支持**，欢迎 M1/M2 用户在 Issue 中反馈实测体验与速度数据！
 - **系统**：**macOS 26.4 及以上**。
 - **Python（仅命令行/源码版需要）**：Python **3.12 / 3.13 / 3.14**；下载桌面版 **`Sparrow.dmg`** 内置独立运行时，**无需安装 Python**。
 - **Xcode（仅源码编译需要）**：直接下载 `Sparrow.dmg` 或预编译包**无需安装 Xcode**。
 
 ### 2.2 macOS 桌面应用（`Sparrow.dmg`，小白首选、开箱即用）
 
-1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `Sparrow-v1.9.3-sparrow.1-macos-arm64.dmg`。
+1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `Sparrow-v1.9.3-sparrow.2-macos-arm64.dmg`（单份通用包同时支持 M1/M2 Beta 与 M3+）。
 2. 双击打开 `.dmg`，将 **`Sparrow.app`** 拖入右侧的 **应用程序（Applications）** 文件夹（已内置独立 Python 运行时、Metal 4 引擎、菜单栏实时监控与两步引导页）。
 3. 双击 **`Sparrow.app`** 即可启动使用。
 
@@ -80,11 +82,11 @@
 
 ### 2.3 下载预编译命令行包（无需 Xcode）
 
-1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `sparrow-v1.9.3-sparrow.1-macos-arm64.tar.gz`。
+1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `sparrow-v1.9.3-sparrow.2-macos-arm64.tar.gz`。
 2. 解压并移除 macOS 隔离标记（社区自签名构建）：
    ```bash
-   tar -xzf sparrow-v1.9.3-sparrow.1-macos-arm64.tar.gz
-   cd sparrow-v1.9.3-sparrow.1
+   tar -xzf sparrow-v1.9.3-sparrow.2-macos-arm64.tar.gz
+   cd sparrow-v1.9.3-sparrow.2
    xattr -cr .
    ```
 3. 启动 Web 控制与聊天面板：
@@ -285,9 +287,9 @@ Sparrow 支持通过命令行 `--kv-format` 或 Web 面板「设置与关于 →
 
 ## 8. 上游同步机制
 
-> **持续同步官方 `incoai/splash` 版本更新、保持可审阅补丁与回归验收。**
+> **持续同步 `paperniuk/splash`（`1.9.x-m1`）版本更新，兼顾官方新特性与 M1/M2 Beta 兼容。**
 
-Sparrow 完整保留 `incoai/splash` 的 Git 历史，并将所有引擎改动维护为清晰可审阅的补丁（[patches/sparrow-1.9.3.patch](patches/sparrow-1.9.3.patch)）。每当官方 Splash 发布新版本时，仓库的自动化检查工作流会提醒同步，我们将把最新上游改动合入 Sparrow、完成精确性与 16GB 速度回归测试并发布对应新版本。
+Sparrow 持续对齐 **[paperniuk/splash](https://github.com/paperniuk/splash)** 的 `1.9.x-m1` 发布线（紧跟官方 `incoai/splash` 并维护 Apple7/8 M1/M2 Metal 算子），同时将 Sparrow 的 16GB 低内存优化维护为清晰可审阅的补丁（[patches/sparrow-1.9.3-m1.patch](patches/sparrow-1.9.3-m1.patch)）。每当 `paperniuk/splash` 发布新的 `1.9.x-m1` 版本时，仓库的自动化检查工作流会自动开 Issue 提醒同步，我们将重放 Sparrow 补丁、完成 M3 精确性与 16GB 速度回归测试并发布包含 M1–M6 通用二进制的新版本。
 
 ---
 
@@ -298,6 +300,7 @@ Sparrow 完整保留 `incoai/splash` 的 Git 历史，并将所有引擎改动�
 本项目基于 **[Apache License 2.0](LICENSE)** 开源，详见 [NOTICE](NOTICE) 与 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。Sparrow 的各项低内存优化离不开开源社区众多优秀项目与研究者的启发与积累，特此郑重致谢：
 
 - **[incoai/splash](https://github.com/incoai/splash)** *（Apache 2.0）* — 底层核心推理引擎、Metal 4 / MPP 算子、ARC 专家缓存淘汰、SSD 流式专家加载以及 [DFlash2](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) 推测解码框架。
+- **[paperniuk/splash](https://github.com/paperniuk/splash)** *（Apache 2.0）* — 提供了面向 Apple7/8（M1/M2）的原生 `simdgroup_matrix` / 寄存器分块 Metal 算子与 `1.9.x-m1` 上游同步线，使 Sparrow 能够以单份通用安装包同时支持 M1–M6。
 - **[ashhart/HKV (HorizonKV)](https://github.com/ashhart/HKV)** *（MIT）* — 启发了 **H1（`SPLASH_THIN_KV`）** 面向 `Qwen4-35B-A3B` 的 O(1) 超薄 GPU KV 溢出至 NVMe 思路（为 MoE 专家净腾出 ~750+ MiB 并解锁 256K 上下文），以及 **H2** 持久化冷会话（`--persistent-cache`）工作流。
 - **[0xbyt4/permalloy](https://github.com/0xbyt4/permalloy)** *（MIT）* — 启发了 **PM1（`SPLASH_COPY_TRACK`）** 变更感知与替换学习复制推测草稿（`src/copy.zig`），以及 **PM3（`SPLASH_LAYER_TOPK`）** 可选 Decode 逐层 MoE Top-K 裁剪（`PERMALLOY_LAYER_PICKS`）。
 - **[IPADS-SAI/Mobiinfer-Android](https://github.com/IPADS-SAI/Mobiinfer-Android)** — 启发了 **阶段 B3（`SPLASH_PREFILL_SWAP`）Prefill↔Decode 内存复用**（decode 阶段收回 prefill 专用缓冲扩容专家槽，参考 [PR #92](https://github.com/IPADS-SAI/Mobiinfer-Android/pull/92)），以及跨层预读带宽控制（`SPLASH_AHEAD_CAP`）与逐层未命中统计（`SPLASH_LAYER_STATS`）。

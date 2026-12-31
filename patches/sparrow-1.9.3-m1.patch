@@ -1,5 +1,5 @@
 diff --git a/runtime/engine/NativeArguments.cpp b/runtime/engine/NativeArguments.cpp
-index c603e4f..810141c 100644
+index 16204cd..cb00486 100644
 --- a/runtime/engine/NativeArguments.cpp
 +++ b/runtime/engine/NativeArguments.cpp
 @@ -1,3 +1,4 @@
@@ -7,7 +7,7 @@ index c603e4f..810141c 100644
  #include "engine/NativeArguments.hpp"
  #include "Supervision.hpp"
  
-@@ -231,6 +232,13 @@ NativeArguments parseNativeArguments(int argc, const char *const *argv) {
+@@ -272,6 +273,13 @@ NativeArguments parseNativeArguments(int argc, const char *const *argv, bool app
    resources.modelRoot = requireModelRoot(argv[2]);
    model::ModelDescriptor inspected = inspectModel(resources.modelRoot, loopAdapter);
    result.maxContext = parseLimit<uint32_t>("MAX_CONTEXT", argv[3]);
@@ -22,7 +22,7 @@ index c603e4f..810141c 100644
      resources.model = model::servedFor(std::move(inspected), result.maxContext);
    } catch (const std::invalid_argument &error) {
 diff --git a/runtime/engine/RuntimeResources.mm b/runtime/engine/RuntimeResources.mm
-index 1f5727d..51ce19d 100644
+index c0ad544..27c60e1 100644
 --- a/runtime/engine/RuntimeResources.mm
 +++ b/runtime/engine/RuntimeResources.mm
 @@ -1,3 +1,4 @@
@@ -38,7 +38,7 @@ index 1f5727d..51ce19d 100644
  #include <iomanip>
  #include <limits>
  #include <optional>
-@@ -872,12 +874,25 @@ throw planRefusal(planned, config.maximumMemoryBytes, inputs.hardBudgetBytes, fi
+@@ -873,12 +875,25 @@ throw planRefusal(planned, config.maximumMemoryBytes, inputs.hardBudgetBytes, fi
    try {
      const auto started = AwakeClock::now();
      backend->restartPeaks();
@@ -164,7 +164,7 @@ index 32db865..01e851d 100644
    return {plan, {}};
  }
 diff --git a/runtime/metal/abi/MoE.h b/runtime/metal/abi/MoE.h
-index 498ac48..57045e6 100644
+index ac4effd..56e29a6 100644
 --- a/runtime/metal/abi/MoE.h
 +++ b/runtime/metal/abi/MoE.h
 @@ -1,4 +1,5 @@
@@ -173,7 +173,7 @@ index 498ac48..57045e6 100644
  
  // Parameter layouts shared by host dispatch code and Metal kernels.
  #ifdef __METAL_VERSION__
-@@ -34,6 +35,17 @@ struct MoeBiasedRouteParams {
+@@ -35,6 +36,17 @@ struct MoeBiasedRouteParams {
  static_assert(sizeof(MoeBiasedRouteParams) == 20,
                "biased MoE routing parameters are 20 bytes on both sides");
  
@@ -332,7 +332,7 @@ index d1efdc9..d99a4c6 100644
                       atomic_fetch_add_explicit(&cursors[expert], 1u, memory_order_relaxed);
      grouped_routes[row] = route;
 diff --git a/runtime/model/ExpertStore.cpp b/runtime/model/ExpertStore.cpp
-index 78979dd..453909a 100644
+index d9103f2..b5574f1 100644
 --- a/runtime/model/ExpertStore.cpp
 +++ b/runtime/model/ExpertStore.cpp
 @@ -1,3 +1,4 @@
@@ -432,7 +432,7 @@ index 78979dd..453909a 100644
  }
  
  const ExpertStore::Impl::Group &ExpertStore::Impl::addGroup(Reads &reads, uint32_t index, uint32_t expert,
-@@ -1097,7 +1123,8 @@ void ExpertStore::Impl::countBounds() {
+@@ -1098,7 +1124,8 @@ void ExpertStore::Impl::countBounds() {
      counters.capChunks += layout.chunks;
      // Not the cap less the loan, which the last expert may cut.
      counters.chargedBytes += arenaBytes(
@@ -442,7 +442,7 @@ index 78979dd..453909a 100644
      for (uint32_t chunk = 0; chunk < layout.chunks; ++chunk) {
        const uint64_t bytes = size.buffers[chunk].sizeBytes();
        counters.capBytes += bytes;
-@@ -1122,16 +1149,21 @@ void ExpertStore::Impl::countLive() {
+@@ -1123,16 +1150,21 @@ void ExpertStore::Impl::countLive() {
  void ExpertStore::Impl::publish() {
    const bool resizes = !released && failure.empty();
    const uint32_t shrinking = resizes ? shrinkingSize() : kNoSlot, growing = resizes ? growingSize() : kNoSlot;
@@ -473,7 +473,7 @@ index 78979dd..453909a 100644
    const std::lock_guard lock(statsMutex);
    published = counters;
    published.failure = failure;
-@@ -1190,14 +1222,21 @@ void ExpertStore::Impl::load(uint32_t index, LoadUse loadUse, uint32_t rows, std
+@@ -1191,14 +1223,21 @@ void ExpertStore::Impl::load(uint32_t index, LoadUse loadUse, uint32_t rows, std
          (round + 1 == rounds || staged.empty() ||
           aheadPlaces(index + 1, rows) >=
               staged.size() + std::min<size_t>(aheadReach, shape.experts - blocks[index + 1].resident))) {
@@ -502,7 +502,7 @@ index 78979dd..453909a 100644
      }
    } catch (const std::exception &error) {
      abandon();
-@@ -1262,8 +1301,38 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed,
+@@ -1263,8 +1302,39 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed,
      }
      return low;
    };
@@ -526,7 +526,8 @@ index 78979dd..453909a 100644
 +        const auto s = static_cast<uint32_t>(slotsAt(index, capShare));
 +        const auto f = static_cast<uint32_t>(options.floorShare * double(slotsAt(index, plannedShare)));
 +        const ExpertChunkLayout cl =
-+            streamedExpertChunkLayout(sp, s, f, needed, largest, elasticBytesOpt, 0, slotsAt(index, 1.0), guestChunk);
++            streamedExpertChunkLayout(sp, s, f, needed, largest, elasticBytesOpt, 0, slotsAt(index, 1.0), guestChunk,
++                                      options.floorChunkBytes);
 +        for (uint32_t chunk = cl.floorChunks; chunk < cl.chunks; ++chunk) {
 +          const uint64_t held = cl.held(chunk);
 +          for (size_t z = 0; z < 3; ++z)
@@ -542,16 +543,16 @@ index 78979dd..453909a 100644
    const auto streamedBytes = [&](uint32_t size) {
      return impl.sizes[size].streams ? double(arenaBytes(impl.sizes[size].layout, slotsAt(size, capShare))) : 0.0;
    };
-@@ -1281,7 +1350,7 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed,
+@@ -1282,7 +1352,7 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed,
        impl.counters.slotBytes.push_back(slotBytes);
        const auto loan = static_cast<uint64_t>(double(options.loanBytes) * (streamedBytes(index) / allStreamed));
        size.chunkLayout = streamedExpertChunkLayout(slotPlanes, slots, floorSlots, needed, largest,
 -                                                   options.elasticChunkBytes, loan / slotBytes, slotsAt(index, 1.0),
 +                                                   elasticBytesOpt, loan / slotBytes, slotsAt(index, 1.0),
-                                                    guestChunk);
+                                                    guestChunk, options.floorChunkBytes);
        loanLeft -= size.chunkLayout.loanSlots() * slotBytes;
      } else {
-@@ -1364,6 +1433,7 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed,
+@@ -1365,6 +1435,7 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed,
                                       : backend.reserveBuffer(bytes, metal::BufferStorage::Shared, label));
        uint64_t at = 0;
        for (uint32_t z = 0; z < 3; ++z) at = addPlanes(buffer, z, at, held, 0, held);
@@ -559,7 +560,7 @@ index 78979dd..453909a 100644
      }
      // With guests every size streams.
      for (uint32_t from = 0; from < geometry.guests; from += chunks.chunkSlots)
-@@ -1377,6 +1447,7 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed,
+@@ -1378,6 +1449,7 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed,
      size.ownerBlock.assign(size.slots, kNoSlot);
      size.ownerExpert.assign(size.slots, kNoSlot);
    }
@@ -567,7 +568,7 @@ index 78979dd..453909a 100644
    if (options.fileCache) impl.openDecodeFiles();
    impl.taken.assign(impl.places.count, 0);
    const uint64_t tableBytes = uint64_t{shape.experts} * impl.blocks.size() * sizeof(uint32_t);
-@@ -1467,10 +1538,19 @@ void ExpertStore::addLoad(metal::CommandGraph &graph, std::span<const ops::MoeLo
+@@ -1468,10 +1540,19 @@ void ExpertStore::addLoad(metal::CommandGraph &graph, std::span<const ops::MoeLo
      const ops::MoeBuffers &step = *parts.front().buffers;
      routed = {rows, step.lanes, step.laneRows};
      const Impl::Block &next = impl.blocks[block + 1];
@@ -589,7 +590,7 @@ index 78979dd..453909a 100644
    }
    // An idle GPU takes about as long to come back to full speed as a cycle's load lasts.
    const metal::HostStepGpu gpu = Impl::cycleLoad(rows) ? metal::HostStepGpu::Awake : metal::HostStepGpu::Idle;
-@@ -1659,6 +1739,67 @@ metal::AllocationResult ExpertStore::growTowardCap(const metal::AllocationAdmiss
+@@ -1660,6 +1741,67 @@ metal::AllocationResult ExpertStore::growTowardCap(const metal::AllocationAdmiss
    return {};
  }
  
@@ -658,7 +659,7 @@ index 78979dd..453909a 100644
    return fixedBytesOf(geometryOf(blocks, shape), static_cast<uint32_t>(blocks.blocks.size()), shape);
  }
 diff --git a/runtime/model/ExpertStore.hpp b/runtime/model/ExpertStore.hpp
-index d17dab2..7884cfd 100644
+index 3bae34c..437f6a4 100644
 --- a/runtime/model/ExpertStore.hpp
 +++ b/runtime/model/ExpertStore.hpp
 @@ -1,4 +1,5 @@
@@ -667,7 +668,7 @@ index d17dab2..7884cfd 100644
  
  // Routed experts that stay in their source files and are read into slots when a step routes them.
  // The engine thread resizes the store, the host-step thread loads, the SSD readers read ahead.
-@@ -40,6 +41,9 @@ struct ExpertStoreOptions final {
+@@ -44,6 +45,9 @@ struct ExpertStoreOptions final {
    uint64_t loanBytes = 0;
    // Keep demand reads of small decode steps as reclaimable system file pages, outside memoryBytes.
    bool fileCache = false;
@@ -677,7 +678,7 @@ index d17dab2..7884cfd 100644
  };
  
  class ExpertStore final : public ops::MoeExpertStream, public WeightMemory {
-@@ -77,6 +81,11 @@ public:
+@@ -81,6 +85,11 @@ public:
    [[nodiscard]] bool returnLoan(const metal::AllocationAdmission &admit);
    // Takes back the next elastic chunk, its slots free, under `admit`; a refusal leaves it released.
    [[nodiscard]] metal::AllocationResult growTowardCap(const metal::AllocationAdmission &admit);
@@ -1047,7 +1048,7 @@ index 9d5ac22..96e6760 100644
  
  // How a lookup token compares with the draft's candidates at its depth.
 diff --git a/runtime/model/Model.hpp b/runtime/model/Model.hpp
-index a908f03..f781c50 100644
+index d5f9f3f..be76d3f 100644
 --- a/runtime/model/Model.hpp
 +++ b/runtime/model/Model.hpp
 @@ -1,3 +1,4 @@
@@ -1105,7 +1106,7 @@ index 7d274d4..97918e2 100644
  
  } // namespace
 diff --git a/runtime/model/ModelFactory.cpp b/runtime/model/ModelFactory.cpp
-index e107f68..f2dcccc 100644
+index ec1d77d..0cb6756 100644
 --- a/runtime/model/ModelFactory.cpp
 +++ b/runtime/model/ModelFactory.cpp
 @@ -1,3 +1,4 @@
@@ -1113,9 +1114,9 @@ index e107f68..f2dcccc 100644
  #include "ModelFactory.hpp"
  #include "model/DraftCheckpoint.hpp"
  #include "model/ExpertStore.hpp"
-@@ -61,7 +62,8 @@ TargetWeights loadTarget(metal::MetalBackend &backend, WeightImages &images, con
-                              .floorShare = options.expertFloorShare,
+@@ -63,7 +64,8 @@ TargetWeights loadTarget(metal::MetalBackend &backend, WeightImages &images, con
                               .readers = options.readers,
+                              .floorChunkBytes = apple7Or8 ? kExpertElasticChunkBytes : 0,
                               .loanBytes = loanBytes,
 -                             .fileCache = options.expertFileCache};
 +                             .fileCache = options.expertFileCache,
@@ -1124,7 +1125,7 @@ index e107f68..f2dcccc 100644
    if (experts.lentBytes)
      experts.elasticChunkBytes = std::min(kExpertElasticChunkBytes, experts.lentBytes / 8);
 diff --git a/runtime/model/ModelFactory.hpp b/runtime/model/ModelFactory.hpp
-index 06e97c6..4b40751 100644
+index 77689e1..4ed9594 100644
 --- a/runtime/model/ModelFactory.hpp
 +++ b/runtime/model/ModelFactory.hpp
 @@ -1,4 +1,5 @@
@@ -1142,7 +1143,7 @@ index 06e97c6..4b40751 100644
    std::shared_ptr<SsdReaders> readers;
    gguf::Float16Weights weights = gguf::Float16Weights::Published;
 diff --git a/runtime/model/Qwen4ExpTarget.cpp b/runtime/model/Qwen4ExpTarget.cpp
-index bbeaf8d..356a59e 100644
+index 17f50b0..d728872 100644
 --- a/runtime/model/Qwen4ExpTarget.cpp
 +++ b/runtime/model/Qwen4ExpTarget.cpp
 @@ -1,3 +1,4 @@
@@ -1243,7 +1244,7 @@ index 071a7e1..d7d27f2 100644
    // `transient` views the arena's memory for it; without one those tensors are empty. No row lies at `end` or past it.
    [[nodiscard]] Qwen4Scratch prefillScratch(uint32_t index, const metal::MetalBuffer &transient = {},
 diff --git a/runtime/model/QwenTarget.cpp b/runtime/model/QwenTarget.cpp
-index 7559aaa..d1f2060 100644
+index b6e9e1e..962baa7 100644
 --- a/runtime/model/QwenTarget.cpp
 +++ b/runtime/model/QwenTarget.cpp
 @@ -1,3 +1,4 @@
@@ -1267,7 +1268,7 @@ index 7559aaa..d1f2060 100644
    return weightsBase_.logitsProjection;
  }
 diff --git a/runtime/model/QwenTarget.hpp b/runtime/model/QwenTarget.hpp
-index eb051b6..d200180 100644
+index 2c4be59..6ebde46 100644
 --- a/runtime/model/QwenTarget.hpp
 +++ b/runtime/model/QwenTarget.hpp
 @@ -1,4 +1,5 @@
@@ -1276,7 +1277,7 @@ index eb051b6..d200180 100644
  
  #include "Model.hpp"
  #include "QwenHybridLayout.hpp"
-@@ -425,6 +426,12 @@ public:
+@@ -427,6 +428,12 @@ public:
    // Whole buffers. The constants are written again whenever the step scratch took their memory back.
    [[nodiscard]] virtual std::vector<metal::MetalBuffer> scratchBuffers() const;
    virtual void writeScratchConstants();
@@ -1290,7 +1291,7 @@ index eb051b6..d200180 100644
    [[nodiscard]] const ops::Projection &
    vocabularyProjection() const noexcept;
 diff --git a/runtime/model/Runtime.cpp b/runtime/model/Runtime.cpp
-index a796381..c4975cc 100644
+index 584e3e6..0177298 100644
 --- a/runtime/model/Runtime.cpp
 +++ b/runtime/model/Runtime.cpp
 @@ -1,3 +1,4 @@
@@ -1376,8 +1377,8 @@ index a796381..c4975cc 100644
 +                               decodeArena->get(0, DecodeTensor::TargetInverseFrequencies),
                                 decodeArena->lanesRows(TargetTensor::RopeCos, step.lanes),
                                 decodeArena->lanesRows(TargetTensor::RopeSin, step.lanes), step,
-                                geometry.target.ropeScaling.attentionFactor(), geometry.target.rotaryPairs);
-@@ -3367,6 +3379,18 @@ Runtime::submit(const BatchPlan &plan, std::span<const ModelBatchItem> items,
+                                geometry.target.ropeScaling.attentionFactor(), operators.calibration().simdgroupMma,
+@@ -3368,6 +3380,18 @@ Runtime::submit(const BatchPlan &plan, std::span<const ModelBatchItem> items,
    case WorkKind::Prefill:
      return prefillAsync(plan, items, std::move(completion));
    case WorkKind::Decode:
@@ -1396,7 +1397,7 @@ index a796381..c4975cc 100644
      return decodeAsync(plan, items, std::move(completion));
    }
    throw std::logic_error("unknown model work kind");
-@@ -3376,6 +3400,13 @@ std::unique_ptr<ModelBatchTicket>
+@@ -3377,6 +3401,13 @@ std::unique_ptr<ModelBatchTicket>
  Runtime::prefillAsync(const BatchPlan &plan,
                        std::span<const ModelBatchItem> items,
                        std::function<void()> completion) {
@@ -1410,7 +1411,7 @@ index a796381..c4975cc 100644
    impl_->requireCommand(plan, items);
    validatePlan(plan, items, WorkKind::Prefill);
    impl_->replyDraft.reset();
-@@ -3384,6 +3415,7 @@ Runtime::prefillAsync(const BatchPlan &plan,
+@@ -3385,6 +3416,7 @@ Runtime::prefillAsync(const BatchPlan &plan,
    }
    const QwenPrefillLayers layers = impl_->passLayers(plan);
    const bool begins = !layers.first, ends = layers.end == impl_->geometry.target.layers;
@@ -1418,7 +1419,7 @@ index a796381..c4975cc 100644
  
    std::vector<Impl::Request *> entries(items.size());
    // An abandoned command's passes may have left blocks here.
-@@ -3792,6 +3824,12 @@ std::shared_ptr<StateReservation> Runtime::reserveState(uint64_t requestId, uint
+@@ -3793,6 +3825,12 @@ std::shared_ptr<StateReservation> Runtime::reserveState(uint64_t requestId, uint
  bool Runtime::capturesInDecode() const noexcept { return impl_->capturesInDecode(); }
  
  std::shared_ptr<StateReservation> Runtime::borrowReply(uint64_t requestId) {
@@ -1431,7 +1432,7 @@ index a796381..c4975cc 100644
    const auto layout = impl_->states.layout();
    const uint64_t cell = layout.target.cachedCellBytes();
    if (!cell)
-@@ -3968,6 +4006,7 @@ void Runtime::end(uint64_t requestId) {
+@@ -3969,6 +4007,7 @@ void Runtime::end(uint64_t requestId) {
    if (found->second.resident)
      impl_->releaseLane(found->second);
    impl_->requests.erase(found);
@@ -1439,7 +1440,7 @@ index a796381..c4975cc 100644
    impl_->releaseLeftStaging();
  }
  
-@@ -4463,6 +4502,11 @@ void Runtime::setAneFfn(ops::AneFfn *split) {
+@@ -4474,6 +4513,11 @@ void Runtime::setAneFfn(ops::AneFfn *split) {
  }
  
  void Runtime::withPrefillFfn(const PrefillFfnUse &use) {
@@ -1452,7 +1453,7 @@ index a796381..c4975cc 100644
    use(buffers.ffn(), buffers.hidden);
  }
 diff --git a/runtime/model/RuntimeArenas.cpp b/runtime/model/RuntimeArenas.cpp
-index 6b29aa5..ee3b3bf 100644
+index bfdce52..543d638 100644
 --- a/runtime/model/RuntimeArenas.cpp
 +++ b/runtime/model/RuntimeArenas.cpp
 @@ -1,3 +1,4 @@
@@ -1460,7 +1461,7 @@ index 6b29aa5..ee3b3bf 100644
  #include "model/RuntimeArenas.hpp"
  
  #include "metal/abi/DraftAttention.h"
-@@ -294,6 +295,10 @@ decodeTensorBytes(const RuntimeGeometry &geometry,
+@@ -298,6 +299,10 @@ decodeTensorBytes(const RuntimeGeometry &geometry,
          kv::attentionListStride(shape->selectedBlocks)));
    put(DecodeTensor::PenaltyState,
        bytesFor<uint32_t>(geometry.target.vocabularySize));
@@ -1614,15 +1615,15 @@ index 386ca84..fe87c04 100644
  
  } // namespace splash::model
 diff --git a/runtime/ops/MoE.cpp b/runtime/ops/MoE.cpp
-index 28df7f0..f06aacb 100644
+index 6799ae6..07684b1 100644
 --- a/runtime/ops/MoE.cpp
 +++ b/runtime/ops/MoE.cpp
 @@ -1,3 +1,4 @@
 +// Modified by Sparrow (https://github.com/YanTianlong-01/sparrow) for 16GB Apple Silicon optimization.
  #include "ops/MoE.hpp"
  
- #include "metal/abi/ExecutionGeometry.h"
-@@ -9,6 +10,7 @@
+ #include "metal/GgufRepackPipelines.hpp"
+@@ -10,6 +11,7 @@
  
  #include <algorithm>
  #include <array>
@@ -1630,7 +1631,7 @@ index 28df7f0..f06aacb 100644
  #include <memory>
  #include <stdexcept>
  #include <string>
-@@ -489,7 +491,8 @@ void MoE::addRouting(metal::CommandGraph &graph, const MoeBuffers &buffers, cons
+@@ -519,7 +521,8 @@ void MoE::addRouting(metal::CommandGraph &graph, const MoeBuffers &buffers, cons
    if (lanes) requireBytes(buffers.laneRows, uint64_t{lanes} * sizeof(SplashLaneRows), "MoE lane rows");
    MoE::addRoutes(graph, routerInput, weights.router, weights.sharedScalarGate, weights.selectionBias,
                   scratch.groupedInput, scratch.selectedExperts, scratch.routingWeights, rows, shape,
@@ -1640,7 +1641,7 @@ index 28df7f0..f06aacb 100644
    // The grouping writes the passes' grids too, of live tiles alone: threadgroups that return at once still cost time.
    // It puts a streamed block's absent experts last and copies the slot table into expertSlots.
    metal::BufferList grouping{scratch.selectedExperts, scratch.tileDescriptors, scratch.tileCount, scratch.groupedRoutes,
-@@ -567,7 +570,8 @@ void MoE::addCombineConvolution(metal::CommandGraph &graph, const MoeCombine &co
+@@ -597,7 +600,8 @@ void MoE::addCombineConvolution(metal::CommandGraph &graph, const MoeCombine &co
  void MoE::addRoutes(metal::CommandGraph &graph, const metal::MetalBuffer &input, const QuantizedSegment &router,
                      const QuantizedSegment &sharedScalarGate, const metal::MetalBuffer &selectionBias,
                      const metal::MetalBuffer &scores, const metal::MetalBuffer &selected,
@@ -1650,7 +1651,7 @@ index 28df7f0..f06aacb 100644
    // The select kernel of this width reads the fp32 scores in rows of as many expert slots.
    const uint32_t width = shape.routerWidth();
    addGgufFloat(graph, input, router, scores, rows, width, 0, FloatOutput::Float32, routerPlan);
-@@ -578,6 +582,66 @@ void MoE::addRoutes(metal::CommandGraph &graph, const metal::MetalBuffer &input,
+@@ -608,6 +612,66 @@ void MoE::addRoutes(metal::CommandGraph &graph, const metal::MetalBuffer &input,
                {rows, 1, 1}, {width, 1, 1});
      return;
    }
@@ -1718,7 +1719,7 @@ index 28df7f0..f06aacb 100644
    if (shape.sharedGate) bindings.insert(bindings.end(), {input, sharedScalarGate.plane0});
    bindings.insert(bindings.end(), {selected, routingWeights});
 diff --git a/runtime/ops/MoE.hpp b/runtime/ops/MoE.hpp
-index bcadf00..238a3ac 100644
+index c609da3..dc1a845 100644
 --- a/runtime/ops/MoE.hpp
 +++ b/runtime/ops/MoE.hpp
 @@ -1,4 +1,5 @@
@@ -1727,7 +1728,7 @@ index bcadf00..238a3ac 100644
  
  #include "metal/CommandGraph.hpp"
  #include "metal/abi/ExecutionGeometry.h"
-@@ -456,7 +457,8 @@ struct MoE final {
+@@ -461,7 +462,8 @@ struct MoE final {
                          const QuantizedSegment &sharedScalarGate, const metal::MetalBuffer &selectionBias,
                          const metal::MetalBuffer &scores,
                          const metal::MetalBuffer &selected, const metal::MetalBuffer &routingWeights, uint32_t rows,

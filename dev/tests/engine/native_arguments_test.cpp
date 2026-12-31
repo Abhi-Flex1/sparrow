@@ -60,7 +60,7 @@ NativeArguments parseCommand(const std::vector<std::string> &arguments) {
   for (const std::string &argument : arguments)
     argv.push_back(argument.c_str());
   return engine::parseNativeArguments(static_cast<int>(argv.size()),
-                                      argv.data());
+                                      argv.data(), true);
 }
 
 // serve-native with the model directory and the arguments after it.
@@ -166,6 +166,17 @@ void testServerCommandLines(const char *path) {
       {"video_muse_glimmer", [](NativeArguments &read) { read.resources.maximumVideoBytes = 1'445'068'800; }},
       {"idle_sleep", [](NativeArguments &read) { read.preventIdleSleep = false; }},
       {"disable_ane", [](NativeArguments &read) { read.resources.aneFfn.enabled = false; }},
+      {"ane_ffn_share", [](NativeArguments &read) { read.resources.aneFfn.given = {.share = 0.35}; }},
+      {"ane_ffn_rows",
+       [](NativeArguments &read) { read.resources.aneFfn.given = {.share = 0.35, .minimumRows = 520}; }},
+      {"ane_ffn_gpu", [](NativeArguments &read) { read.resources.aneFfn.given = engine::AneFfnSetting::fromGiven(0.0, {}).given; }},
+      // --disable-ane outranks a share, which the server then leaves out.
+      {"ane_ffn_disabled", [](NativeArguments &read) { read.resources.aneFfn.enabled = false; }},
+      {"prefill_full",
+       [](NativeArguments &read) { read.prefillCommandMilliseconds = engine::kUnboundedPrefillCommand; }},
+      {"prefill_bound", [](NativeArguments &read) { read.prefillCommandMilliseconds = 3000.0; }},
+      {"contended_prefill_rows", [](NativeArguments &read) { read.contendedPrefillRows = 128; }},
+      {"prefill_bound_command", [](NativeArguments &read) { read.prefillBoundPerBuffer = false; }},
       {"recalibrate_ane", [](NativeArguments &read) { read.resources.aneFfn.recalibrate = true; }},
       {"activations_bf16", [](NativeArguments &read) { read.resources.int8Activations = ops::Int8Activations::Off; }},
       {"verify_rows_all", [](NativeArguments &read) { read.resources.verifyRows = model::VerifyRows::All; }},
@@ -220,9 +231,12 @@ void testServerCommandLines(const char *path) {
       {"expert_file_cache_off", [](NativeArguments &) {}},
       {"sparse_kv_memory", [](NativeArguments &read) { read.resources.sparseKvMemory = 1200 * (kGiB >> 10); }},
   };
+  const auto sameGiven = [](const std::optional<engine::AneFfnSetting::Given> &a, const std::optional<engine::AneFfnSetting::Given> &b) {
+    return a.has_value() == b.has_value() && (!a || (a->share == b->share && a->minimumRows == b->minimumRows));
+  };
   // Every field but the model inspected from the directory, whose RoPE
   // scaling MAX_CONTEXT sets.
-  const auto same = [](const NativeArguments &read, const NativeArguments &meant) {
+  const auto same = [&](const NativeArguments &read, const NativeArguments &meant) {
     const engine::RuntimeResourcesConfig &a = read.resources, &b = meant.resources;
     return read.maxContext == meant.maxContext && read.gpuSharePercent == meant.gpuSharePercent &&
            read.scheduling.decodeShare == meant.scheduling.decodeShare &&
@@ -238,6 +252,10 @@ void testServerCommandLines(const char *path) {
            a.exactCachedStates == b.exactCachedStates && a.maximumImagePatches == b.maximumImagePatches &&
            a.maximumVideoBytes == b.maximumVideoBytes && a.idleReleaseSeconds == b.idleReleaseSeconds &&
            a.aneFfn.enabled == b.aneFfn.enabled && a.aneFfn.recalibrate == b.aneFfn.recalibrate &&
+           sameGiven(a.aneFfn.given, b.aneFfn.given) &&
+           read.prefillCommandMilliseconds == meant.prefillCommandMilliseconds &&
+           read.prefillBoundPerBuffer == meant.prefillBoundPerBuffer &&
+           read.contendedPrefillRows == meant.contendedPrefillRows &&
            a.pleMemory == b.pleMemory && a.pleFileCache == b.pleFileCache &&
            a.expertMemory == b.expertMemory && a.expertFileCache == b.expertFileCache &&
            a.sparseKvMemory == b.sparseKvMemory && a.kvSpillAlways == b.kvSpillAlways &&
@@ -288,6 +306,24 @@ void testVerifyRows() {
   require(parse(model, {"auto", "auto"}).resources.verifyRows == model::VerifyRows::Auto &&
               parse(model, {"auto", "auto", "--verify-rows", "auto"}).resources.verifyRows == model::VerifyRows::Auto,
           "--verify-rows auto was not the engine's rule");
+}
+
+// --contended-prefill-rows reaches the engine's contended floor as given, the
+// minimum included; without it the floor is zero, which the bootstrap resolves
+// to the GPU family's default (Scheduler::resolveContendedPrefillRows).
+void testContendedPrefillRows() {
+  const ModelDirectory model;
+  require(parse(model, {"auto", "auto"}).contendedPrefillRows == 0,
+          "a missing --contended-prefill-rows did not leave the family default");
+  for (const uint32_t rows : {64u, 256u})
+    require(parse(model, {"auto", "auto", "--contended-prefill-rows", std::to_string(rows)})
+                    .contendedPrefillRows == rows,
+            "--contended-prefill-rows did not reach the arguments as given");
+  rejects([&] {
+    static_cast<void>(parse(model, {"auto", "auto", "--contended-prefill-rows", "32"}));
+  },
+          "--contended-prefill-rows requires a power of two in [64, 2048]",
+          "an out-of-range --contended-prefill-rows did not name the valid range");
 }
 
 // --ple-file-cache is auto unless given, the engine's as the server's: an
@@ -369,6 +405,18 @@ void testRefusals() {
   refuses({"auto", "auto", "--idle-sleep", "never"},
           "--idle-sleep requires prevent or allow");
   refuses({"auto", "auto", "--ane", "gpu"}, "--ane requires on or off");
+  for (const char *rows : {"0", "32", "96", "rows", ""})
+    refuses({"auto", "auto", "--contended-prefill-rows", rows},
+            "--contended-prefill-rows requires a power of two in [64, ");
+  for (const char *share : {"1", "-0.1", "nan", "inf", "half", ""})
+    refuses({"auto", "auto", "--ane-ffn-share", share}, "--ane-ffn-share requires a share in [0, 1)");
+  for (const char *rows : {"0", "-1", "1.5", "rows"})
+    refuses({"auto", "auto", "--ane-ffn-share", "0.35", "--ane-ffn-minimum-rows", rows},
+            "--ane-ffn-minimum-rows requires a positive row count");
+  refuses({"auto", "auto", "--ane-ffn-minimum-rows", "520"},
+          "--ane-ffn-minimum-rows requires --ane-ffn-share");
+  refuses({"auto", "auto", "--ane", "off", "--ane-ffn-share", "0.35"},
+          "--ane-ffn-share requires --ane on");
   refuses({"auto", "auto", "--ane-calibration", "on"}, "--ane-calibration requires again");
   for (const char *value : {"on", "off", "BF16", ""})
     refuses({"auto", "auto", "--activations", value}, "--activations requires auto or bf16");
@@ -499,6 +547,7 @@ int main(int argc, char **argv) {
     testNeuralEngine();
     testInt8Activations();
     testVerifyRows();
+    testContendedPrefillRows();
     testPleFileCacheDefault();
     testStreamedMemoryAndSpill();
     testRefusals();

@@ -472,9 +472,11 @@ Chunk chunk(MetalBackend &backend, uint32_t rows, uint32_t hidden = kHidden) {
   const Linear linear(backend.capabilities(), Int8Activations::On, StepKind::Prefill);
   LinearScratchSize size = linear.scratchSize({kIntermediate, hidden}, SPLASH_PREFILL_TOKEN_BUDGET);
   size.include(linear.scratchSize({hidden, kIntermediate}, SPLASH_PREFILL_TOKEN_BUDGET));
+  size.include(AneFfn::prefillScratchSize(linear, {kIntermediate, hidden}, SPLASH_PREFILL_TOKEN_BUDGET));
   const auto bytes = [&](uint64_t count) { return count ? test::sharedBuffer(backend, count) : MetalBuffer{}; };
   return {{bf16Rows(hidden), bf16Rows(kIntermediate), bf16Rows(kIntermediate),
-           {.input = bytes(size.input), .sums = bytes(size.sums)}},
+           {.input = bytes(size.input), .sums = bytes(size.sums), .partials = bytes(size.partials),
+            .counters = bytes(size.counters)}},
           {bf16Rows(2 * hidden), bf16Rows(2 * hidden)}};
 }
 // Normal values scaled by row(r) into the leading rows of the chunk's normalized rows.
@@ -588,10 +590,13 @@ std::pair<double, bool> difference(const Forward &expected, const Forward &got) 
 
 // Built from copies of the projections that are gone before it runs.
 constexpr AneFfn::Shares kShares{kAneUnits, kAneUnits};
-constexpr AneFfn::Rows kBothRows{AneFfn::kMinimumRows, 2 * AneFfn::kMinimumRows};
 constexpr AneFfn::Rows kOneStep{AneFfn::kMinimumRows, 0};
-std::unique_ptr<AneFfn> splitOf(MetalBackend &backend, const Model &model, AneFfn::Shares shares = kShares,
-                                AneFfn::Rows rows = kBothRows, std::optional<bool> blocks = std::nullopt) {
+AneFfn::Rows pipelinedRows(const Linear &linear) {
+  return {kOneStep.oneStep, AneFfn::twoStepRows(linear.calibration().simdgroupMma)};
+}
+
+std::unique_ptr<AneFfn> splitOf(MetalBackend &backend, const Model &model, AneFfn::Shares shares, AneFfn::Rows rows,
+                                std::optional<bool> blocks = std::nullopt) {
   const std::vector<Projection> copies = model.projections;
   std::vector<SwiGluProjections> layers;
   for (uint32_t layer = 0; layer < kLayers; ++layer)
@@ -601,7 +606,23 @@ std::unique_ptr<AneFfn> splitOf(MetalBackend &backend, const Model &model, AneFf
 }
 
 void split(MetalBackend &backend, const Linear &linear, const Model &model, const Chunk &chunk) {
-  const std::unique_ptr<AneFfn> split = splitOf(backend, model);
+  const bool mma = linear.calibration().simdgroupMma;
+  const AneFfn::Rows bothRows = pipelinedRows(linear);
+  const uint32_t crossover = bothRows.twoSteps;
+  const std::unique_ptr<AneFfn> split = splitOf(backend, model, kShares, bothRows);
+  if (mma) {
+    const auto early = splitOf(backend, model, kShares, {AneFfn::kMmaMinimumRows, 256});
+    if (early->splits(127) || !early->splits(128) || early->firstStepRows(256) != 128)
+      fail(model.name + ": Apple7/8 split did not take its 128-row functions");
+    fillRows(chunk, 256, [](uint64_t) { return 1.0f; });
+    for (uint32_t rows : {128u, 256u}) {
+      const Forward expected = forward(backend, linear, model, nullptr, chunk, rows);
+      const Forward got = forward(backend, linear, model, early.get(), chunk, rows);
+      const auto [error, finite] = difference(expected, got);
+      if (!got.usable || !finite || !(error <= kMaximumError))
+        fail(model.name + ": Apple7/8 early split differed at " + std::to_string(rows) + " rows");
+    }
+  }
   if (split->share(AneFfn::Steps::One) != 0.5 || split->share(AneFfn::Steps::Two) != 0.5)
     fail(model.name + ": runs share " + std::to_string(split->share(AneFfn::Steps::One)));
   if (split->splits(AneFfn::kMinimumRows - 1) || !split->splits(AneFfn::kMinimumRows) ||
@@ -635,36 +656,39 @@ void split(MetalBackend &backend, const Linear &linear, const Model &model, cons
       fail(model.name + ": least rows of 640 took other commands than those of 640 rows or more in one step");
     using Rows = AneFfn::Rows;
     for (const Rows rows :
-         {Rows{AneFfn::kMinimumRows - 1, 0}, Rows{AneFfn::kMaximumRows + 1, 0}, Rows{0, 0}, Rows{256, 1024}})
+         {Rows{AneFfn::minimumFunctionRows(mma) - 1, 0}, Rows{AneFfn::kMaximumRows + 1, 0}, Rows{0, 0}, Rows{256, 1024}})
       test::rejects([&] { oneStep->setRows(rows); }, "no function of",
                     model.name + ": rows " + std::to_string(rows.oneStep) + "/" + std::to_string(rows.twoSteps) +
                         " were taken");
-    if (split->steps(1023) != AneFfn::Steps::One || split->steps(1024) != AneFfn::Steps::Two ||
-        split->firstStepRows(1023) != 1023)
-      fail(model.name + ": commands from 1,024 rows did not run in two steps, or those below in one");
-    for (const AneFfn::Rows rows : {AneFfn::Rows{AneFfn::kMinimumRows, 1152}, AneFfn::Rows{AneFfn::kMinimumRows, 896},
-                                    AneFfn::Rows{AneFfn::kMinimumRows, 511}, AneFfn::Rows{1024, 1024}})
+    if (split->steps(crossover - 1) != AneFfn::Steps::One || split->steps(crossover) != AneFfn::Steps::Two ||
+        split->firstStepRows(crossover - 1) != crossover - 1)
+      fail(model.name + ": steps did not switch at " + std::to_string(crossover) + " rows");
+    for (const AneFfn::Rows rows : {AneFfn::Rows{AneFfn::kMinimumRows, AneFfn::kMaximumRows + 1},
+                                    AneFfn::Rows{AneFfn::kMinimumRows, 2 * AneFfn::minimumFunctionRows(mma) - 1},
+                                    AneFfn::Rows{crossover, crossover},
+                                    AneFfn::Rows{AneFfn::kMinimumRows, crossover + 2}})
       test::rejects([&] { split->setRows(rows); }, "no function of",
                     model.name + ": rows no function of its program holds were taken");
-    split->setRows({640, AneFfn::kTwoStepRows});
-    if (split->minimumRows() != 640 || split->splits(639) || split->steps(1023) != AneFfn::Steps::One)
+    split->setRows({640, crossover});
+    if (split->minimumRows() != 640 || split->splits(639) || split->steps(crossover - 1) != AneFfn::Steps::One)
       fail(model.name + ": least rows of 640 beside two steps took other commands than those of 640 rows or more");
-    split->setRows({0, AneFfn::kTwoStepRows});
-    if (split->minimumRows() != AneFfn::kTwoStepRows || split->splits(AneFfn::kTwoStepRows - 1) ||
-        !split->splits(AneFfn::kTwoStepRows) || !split->splits(AneFfn::kMaximumRows) ||
-        split->firstStepRows(AneFfn::kTwoStepRows) != AneFfn::kMinimumRows ||
+    // Two steps alone leave every command below the crossover on the GPU.
+    split->setRows({0, crossover});
+    if (split->minimumRows() != crossover || split->splits(crossover - 1) ||
+        !split->splits(crossover) || !split->splits(AneFfn::kMaximumRows) ||
+        split->firstStepRows(crossover) != (mma ? 384u : 512u) ||
         split->firstStepRows(AneFfn::kMaximumRows) != AneFfn::kMaximumRows / 2)
-      fail(model.name + ": two steps alone took other commands than those of 1,024 rows or more in two steps");
-    for (const uint32_t rows : {AneFfn::kTwoStepRows - 1, AneFfn::kTwoStepRows, AneFfn::kMaximumRows}) {
+      fail(model.name + ": two steps alone did not start at " + std::to_string(crossover) + " rows");
+    for (const uint32_t rows : {crossover - 1, crossover, AneFfn::kMaximumRows}) {
       const Forward expected = forward(backend, linear, model, nullptr, chunk, rows);
       const Forward got = forward(backend, linear, model, split.get(), chunk, rows);
       const auto [error, finite] = difference(expected, got);
       if (!got.usable || !finite || !(error <= kMaximumError) ||
-          (rows < AneFfn::kTwoStepRows && got.bits != expected.bits))
+          (rows < crossover && got.bits != expected.bits))
         fail(model.name + ", " + std::to_string(rows) + " rows of two steps alone: " +
              std::to_string(100.0 * error) + "% RMS from the GPU alone" + (got.usable ? "" : ", unusable"));
     }
-    split->setRows(kBothRows);
+    split->setRows(bothRows);
   }
   // Within rounding, not bit for bit: a projection's tile goes by its command's rows.
   const Forward full = forward(backend, linear, model, nullptr, chunk, AneFfn::kMaximumRows);
@@ -684,25 +708,34 @@ void split(MetalBackend &backend, const Linear &linear, const Model &model, cons
   if (split->retired()) fail(model.name + ": verify stopped the split: " + split->reason());
   // Both forms of gate and up, the one this chip does not run too.
   for (const bool blocks : {false, true}) {
-    const std::unique_ptr<AneFfn> form = splitOf(backend, model, kShares, kBothRows, blocks);
+    const std::unique_ptr<AneFfn> form = splitOf(backend, model, kShares, bothRows, blocks);
     const double formError = form->verify(model.layers, chunk.ffn, chunk.hidden).error;
     std::cout << "  " << model.name << ", gate and up " << (blocks ? "in blocks" : "whole") << ": " << 100.0 * formError
               << "% from the GPU alone on the Neural Engine's part\n";
   }
-  section("split: " + model.name + " least chunk rows, a chunk's rows on the GPU alone as a full chunk's, and "
-          "verify() of every function, gate and up whole and in blocks");
+  section("split: " + model.name + " least chunk rows and verify() of every function, gate and up whole and in blocks");
 }
 
 // Two steps compute, bit for bit, what each half computes as a command of one step; one step of all the rows may run
 // another tile.
 void pipelined(MetalBackend &backend, const Linear &linear, const Model &model, const Chunk &chunk) {
-  const std::unique_ptr<AneFfn> two = splitOf(backend, model), one = splitOf(backend, model, {kAneUnits, 0}, kOneStep);
-  if (two->firstStepRows(AneFfn::kMaximumRows) != AneFfn::kMaximumRows / 2 || two->firstStepRows(1100) != 550 ||
-      two->firstStepRows(1023) != 1023 || two->firstStepRows(1024) != 512)
-    fail(model.name + ": the split's first steps are not the halves of commands of 1,024 rows or more");
+  const bool mma = linear.calibration().simdgroupMma;
+  const AneFfn::Rows bothRows = pipelinedRows(linear);
+  const uint32_t crossover = bothRows.twoSteps;
+  // The halves' split takes one step from the family's least function rows:
+  // Apple7/8's crossover halves (384 and 385 rows) are below kOneStep's 512,
+  // where a split of kOneStep would run them on the GPU alone.
+  const std::unique_ptr<AneFfn> two = splitOf(backend, model, kShares, bothRows),
+                                one = splitOf(backend, model, {kAneUnits, 0}, {AneFfn::minimumFunctionRows(mma), 0});
+  if (two->firstStepRows(AneFfn::kMaximumRows) != AneFfn::kMaximumRows / 2 ||
+      two->firstStepRows(1100) != (mma ? 512u : 550u) ||
+      two->firstStepRows(crossover - 1) != crossover - 1 || two->firstStepRows(crossover) != (mma ? 384u : 512u))
+    fail(model.name + ": the split chose the wrong first-step rows");
   fillRows(chunk, AneFfn::kMaximumRows, [](uint64_t) { return 1.0f; });
-  for (const uint32_t rows : {AneFfn::kMaximumRows, 1100u, 2 * AneFfn::kMinimumRows}) {
+  for (const uint32_t rows : {AneFfn::kMaximumRows, 1100u, crossover}) {
     const uint32_t first = two->firstStepRows(rows);
+    if (!one->splits(first) || !one->splits(rows - first))
+      fail(model.name + ", " + std::to_string(rows) + " rows: a half would run on the GPU alone");
     const Forward twoSteps = forward(backend, linear, model, two.get(), chunk, rows);
     Forward halves = forward(backend, linear, model, one.get(), chunk, first);
     const Forward second = forward(backend, linear, model, one.get(), rowsFrom(backend, chunk, first), rows - first);
@@ -720,9 +753,9 @@ void pipelined(MetalBackend &backend, const Linear &linear, const Model &model, 
   }
   // Shares that differ by the kind of command, against each share alone.
   constexpr uint32_t kSmall = 4;
-  const std::unique_ptr<AneFfn> both = splitOf(backend, model, {kSmall, kAneUnits}, {AneFfn::kMinimumRows, 1024}),
+  const std::unique_ptr<AneFfn> both = splitOf(backend, model, {kSmall, kAneUnits}, bothRows),
                                 small = splitOf(backend, model, {kSmall, 0}, kOneStep);
-  for (const auto &[rows, alone] : {std::pair{700u, small.get()}, std::pair{1023u, small.get()},
+  for (const auto &[rows, alone] : {std::pair{700u, small.get()}, std::pair{crossover - 1, small.get()},
                                     std::pair{AneFfn::kMaximumRows, two.get()}}) {
     const Forward expected = forward(backend, linear, model, alone, chunk, rows);
     const Forward got = forward(backend, linear, model, both.get(), chunk, rows);
@@ -743,7 +776,8 @@ void pipelined(MetalBackend &backend, const Linear &linear, const Model &model, 
   test::rejects([&] { one->add(graph, 0, ffn, hidden[0], hidden[1], AneFfn::kMinimumRows); }, "no command of this kind",
                 model.name + ": a split of one step took a command of two");
   static_cast<void>(two->begin(AneFfn::Steps::Two));
-  section("pipelined: " + model.name + " commands of 2048, 1100 and 1024 rows in two steps compute what their halves "
+  section("pipelined: " + model.name + " commands of 2048, 1100 and " + std::to_string(crossover) +
+          " rows in two steps compute what their halves "
           "do in one step each and within int8's error of the GPU alone, two shares in one program what each computes "
           "alone, and a step joins before its next and the commit");
 }
@@ -792,7 +826,7 @@ void refusals(MetalBackend &backend, const Model &model, const Chunk &chunk) {
 constexpr double kQuietRatio = 0x1p-5, kQuietError = 0x1p-8;
 void quietRows(MetalBackend &backend, const Linear &linear, const Model &model, const Chunk &chunk) {
   constexpr uint32_t kRows = AneFfn::kMaximumRows, kScales = 16;
-  const std::unique_ptr<AneFfn> split = splitOf(backend, model);
+  const std::unique_ptr<AneFfn> split = splitOf(backend, model, kShares, pipelinedRows(linear));
   fillRows(chunk, kRows, [](uint64_t row) { return std::ldexp(1.0f, -int(row % kScales)); });
   const Forward expected = forward(backend, linear, model, nullptr, chunk, kRows);
   // The last layer's intermediate rows, which the GPU alone leaves.
@@ -865,7 +899,7 @@ void massiveChannel(MetalBackend &backend, const Linear &linear, const Chunk &ch
     scale(down, kChannel, kFirst / 64, kFirst / 64 + 1,
           1e5f / peak(forward(backend, linear, model, nullptr, chunk, kRows)));
   const Forward expected = forward(backend, linear, model, nullptr, chunk, kRows);
-  const std::unique_ptr<AneFfn> split = splitOf(backend, model);
+  const std::unique_ptr<AneFfn> split = splitOf(backend, model, kShares, pipelinedRows(linear));
   const Forward got = forward(backend, linear, model, split.get(), chunk, kRows);
   const auto [error, finite] = difference(expected, got);
   const auto [channelError, channelFinite] =
@@ -891,7 +925,8 @@ void postNormed(MetalBackend &backend, const Linear &linear) {
   if (const char *reason = AneFfn::unsupported(model.layers))
     fail(std::string("the split refuses the model: ") + reason);
   const Chunk buffers = chunk(backend, AneFfn::kMaximumRows, kMuseHidden);
-  const std::unique_ptr<AneFfn> two = splitOf(backend, model), one = splitOf(backend, model, {kAneUnits, 0}, kOneStep);
+  const std::unique_ptr<AneFfn> two = splitOf(backend, model, kShares, pipelinedRows(linear)),
+                                one = splitOf(backend, model, {kAneUnits, 0}, kOneStep);
   const uint64_t planned = AneFfn::plannedBytes(model.layers, kShares, AneFfn::End::PostNorm),
                  zeros = uint64_t{kShares.stepRows()} * kMuseHidden * sizeof(uint16_t),
                  allocated = two->allocatedBytes();
@@ -991,7 +1026,7 @@ void stops(MetalBackend &backend, const Linear &linear, const Model &model, cons
            ane::ProgramInstrumentation::Faults faults, const std::string &what, uint32_t rows,
            std::string_view reason) {
   ane::ProgramInstrumentation::arm(faults);
-  const auto split = std::make_unique<AneFfn>(backend, linear, model.layers, kShares, kBothRows, nullptr);
+  const auto split = std::make_unique<AneFfn>(backend, linear, model.layers, kShares, pipelinedRows(linear), nullptr);
   const Forward faulted = forward(backend, linear, model, split.get(), chunk, rows);
   const std::string label = what + ", " + std::to_string(rows) + " rows";
   if (faulted.usable) fail(label + ": the results were usable");
@@ -1011,12 +1046,12 @@ void loses(MetalBackend &backend, const Linear &linear, const Model &model, cons
   constexpr uint32_t kRows = AneFfn::kMaximumRows;
   ane_ffn::ChunkTimings timings;
   for (const uint32_t index : {0u, 1u}) {
-    const uint32_t rows = index ? kRows : AneFfn::kMinimumRows;
+    const uint32_t rows = index ? kRows : AneFfn::minimumFunctionRows(linear.calibration().simdgroupMma);
     timings.gpu[index] = {rows, forward(backend, linear, model, nullptr, chunk, rows).milliseconds / kLayers};
   }
   double evaluation = 0.0;
   {
-    AneFfn unlagged(backend, linear, model.layers, kShares, kBothRows, nullptr);
+    AneFfn unlagged(backend, linear, model.layers, kShares, pipelinedRows(linear), nullptr);
     if (!forward(backend, linear, model, &unlagged, chunk, kRows).usable) {
       fail("a slow Neural Engine: a split without the lag was unusable: " + unlagged.reason());
       return;
@@ -1026,7 +1061,7 @@ void loses(MetalBackend &backend, const Linear &linear, const Model &model, cons
   const auto lag = std::chrono::ceil<std::chrono::milliseconds>(
       2.0 * std::chrono::duration<double, std::milli>(std::max(timings.gpu[1].milliseconds, evaluation)));
   ane::ProgramInstrumentation::arm({.lag = lag});
-  const auto split = std::make_unique<AneFfn>(backend, linear, model.layers, kShares, kBothRows, nullptr);
+  const auto split = std::make_unique<AneFfn>(backend, linear, model.layers, kShares, pipelinedRows(linear), nullptr);
   split->setBreaker(ane_ffn::Breaker(timings.gpu, 0.0), AwakeClock::duration::zero());
   const Forward alone = forward(backend, linear, model, nullptr, chunk, kRows);
   // The paused split, the GPU alone, the probe.
@@ -1089,15 +1124,21 @@ void unsubmitted(MetalBackend &backend, const Linear &linear, const Model &model
 // submitted, and the ANE's client holds at most 127 (AneFfn::fits).
 void programAndInFlight(MetalBackend &backend, const Linear &linear, const Model &model, const Chunk &chunk) {
   using Steps = AneFfn::Steps;
+  const bool mma = linear.calibration().simdgroupMma;
+  const uint32_t least = mma ? 128u : 512u;
   const auto every = [](uint32_t least, uint32_t most) {
     std::vector<uint32_t> rows;
     for (uint32_t row = least; row <= most; row += AneFfn::kProgramStep) rows.push_back(row);
     return rows;
   };
-  const std::array<std::vector<uint32_t>, 2> one = AneFfn::programRows({kAneUnits, 0}),
-                                             both = AneFfn::programRows({4, kAneUnits});
-  if (one[0] != every(512, 2048) || !one[1].empty() || both[0] != every(512, 1024) || both[1] != every(512, 1024) ||
-      AneFfn::programRows({0, kAneUnits})[0].size() || AneFfn::programRows({kAneUnits, kAneUnits}) != both)
+  auto full = every(least, mma ? 1792u : 2048u);
+  if (mma) full.push_back(2048); // The compiler's 15-function cap leaves out 1920.
+  const auto one = AneFfn::programRows({kAneUnits, 0}, mma);
+  const auto two = AneFfn::programRows({0, kAneUnits}, mma);
+  const auto both = AneFfn::programRows({4, kAneUnits}, mma);
+  if (one[0] != full || !one[1].empty() || !two[0].empty() || two[1] != every(least, 1024) ||
+      both[0] != every(least, mma ? 768u : 1024u) || both[1] != two[1] ||
+      AneFfn::programRows(kShares, mma) != both)
     fail("a split's program holds other functions than those of its shares");
   if (!AneFfn::fits(64, Steps::Two) || AneFfn::fits(65, Steps::Two) || !AneFfn::fits(128, Steps::One) ||
       AneFfn::fits(129, Steps::One) || AneFfn::fits(0, Steps::One))
@@ -1109,7 +1150,7 @@ void programAndInFlight(MetalBackend &backend, const Linear &linear, const Model
   };
   if (!AneFfn::unsupported(repeated(129)) || AneFfn::unsupported(repeated(128)))
     fail("a split of 129 layers was taken, or one of 128 refused");
-  test::rejects([&] { static_cast<void>(AneFfn(backend, linear, repeated(65), kShares, kBothRows, nullptr)); },
+  test::rejects([&] { static_cast<void>(AneFfn(backend, linear, repeated(65), kShares, pipelinedRows(linear), nullptr)); },
                 "in two steps", "a split of 65 layers took commands of two steps");
   AneFfn split(backend, linear, repeated(128), {kAneUnits, 0}, kOneStep, nullptr);
   const auto &[ffn, hidden] = chunk;
@@ -1131,6 +1172,36 @@ void programAndInFlight(MetalBackend &backend, const Linear &linear, const Model
           "are the most the ANE holds in flight, and a command of 127 evaluations runs, one of 128 is refused");
 }
 
+// Muse Glimmer's whole FFN at shares whose every function would bind more surfaces than the compiler takes in one
+// program (AneFfn::kMostProgramSurfaces): 19 units of 39 in one step and 23 in two, which Apple7/8 calibrated and was
+// refused (#195), compile once their program gave up functions.
+void surfacesFit(MetalBackend &backend, const Linear &linear) {
+  if (!linear.calibration().simdgroupMma) return;
+  using namespace gguf_reference;
+  constexpr uint32_t kMuseIntermediate = 39 * 512;
+  constexpr AneFfn::Shares shares{19, 23};
+  std::vector<Projection> projections;
+  for (const auto &[outputs, inputs] : {std::pair{kMuseIntermediate, kMuseHidden}, std::pair{kMuseIntermediate, kMuseHidden},
+                                        std::pair{kMuseHidden, kMuseIntermediate}}) {
+    std::uniform_real_distribution<float> range = scaleRange(Q4K);
+    const Packed packed =
+        repack(Q4K, makeNative(Q4K, outputs, inputs, rng, [&] { return f2h(range(rng) / 32); }), outputs, inputs, nullptr);
+    projections.emplace_back(outputs, inputs,
+                             BlockWeights{{QuantizedSegment::planes(Q4K, outputs, inputs, upload(backend, packed.w0),
+                                                                    kQuantFormats[Q4K].plane1_bytes
+                                                                        ? upload(backend, packed.w1)
+                                                                        : MetalBuffer{},
+                                                                    upload(backend, packed.meta))}});
+  }
+  const std::vector<SwiGluProjections> layers{{&projections[0], &projections[1], &projections[2]}};
+  if (AneFfn::programSurfaces(shares, kMuseHidden, AneFfn::programRows(shares, true)) <= AneFfn::kMostProgramSurfaces)
+    fail("surfaces: the shares' every function fits, which tests nothing");
+  const AneFfn split(backend, linear, layers, shares, pipelinedRows(linear), nullptr);
+  section("surfaces: Muse Glimmer's program at 19 and 23 of 39 units compiles");
+}
+
+// The split of the MLX and the GGUF model over normalized rows of normal values, and the numerics of rows the ANE's
+// fp16 barely holds.
 void split(MetalBackend &backend) {
   const Linear linear(backend.capabilities(), Int8Activations::On, StepKind::Prefill);
   const Model mlx = mlxModel(backend), gguf = ggufModel(backend);
@@ -1147,6 +1218,7 @@ void split(MetalBackend &backend) {
   quietRows(backend, linear, mlx, buffers);
   massiveChannel(backend, linear, buffers);
   postNormed(backend, linear);
+  surfacesFit(backend, linear);
   idle(backend, linear, mlx, buffers);
   fillRows(buffers, AneFfn::kMaximumRows, [](uint64_t) { return 1.0f; });
   stops(backend, linear, mlx, buffers, {.poisonedEvaluation = 3}, "an infinity in layer 1's output",
@@ -1175,10 +1247,11 @@ void faults(MetalBackend &backend) {
        "did not complete"},
       {"an infinite output", [](uint64_t at) { return Faults{.poisonedEvaluation = at}; }, "not finite"},
   };
+  const AneFfn::Rows bothRows = pipelinedRows(linear);
   for (const Fault &kind : kinds) {
     for (uint32_t layer = 0; layer < kLayers; ++layer)
       for (const uint32_t count : {AneFfn::kMinimumRows, 700u, AneFfn::kMaximumRows}) {
-        const uint32_t steps = count >= 2 * AneFfn::kMinimumRows ? 2 : 1;
+        const uint32_t steps = count >= bothRows.twoSteps ? 2 : 1;
         stops(backend, linear, model, buffers, kind.arm(steps * layer + 1),
               std::string(kind.name) + " at layer " + std::to_string(layer), count, kind.reason);
       }
@@ -1197,9 +1270,7 @@ void faults(MetalBackend &backend) {
 
   // A program that does not load again after the idle release.
   ane::ProgramInstrumentation::arm({.failingLoad = true});
-  const auto split =
-      std::make_unique<AneFfn>(backend, Linear(backend.capabilities(), Int8Activations::On, StepKind::Prefill),
-                               model.layers, kShares, kBothRows, nullptr);
+  const auto split = std::make_unique<AneFfn>(backend, linear, model.layers, kShares, bothRows, nullptr);
   if (!split->release()) fail("a failed reload: the program was not unloaded");
   split->restore();
   if (!split->retired() || split->splits(AneFfn::kMaximumRows)) fail("a failed reload: the split did not stop");

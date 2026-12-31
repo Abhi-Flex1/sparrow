@@ -848,8 +848,14 @@ TEST(DispatchProfilingCoversEveryCommand) {
     rejects([&] { (void)backend.submitCommandAsync(Command{pair, {&step, 1}}); },
             "does not replay event steps",
             "profiling replayed a command without its event steps");
+    // A Break is only a command boundary, which profiled dispatches have anyway.
+    const EventStep split{1, {}, 0, EventStep::Kind::Break};
+    auto broken = backend.submitCommandAsync(Command{pair, {&split, 1}});
+    require(broken.ready() && BackendInstrumentation::takeDispatchProfile(backend).size() == 2,
+            "a command split by a Break was not profiled");
+    (void)broken.wait();
     BackendInstrumentation::setDispatchProfiling(backend, false);
-    require(*value == 5, "profiling did not run each dispatch exactly once");
+    require(*value == 7, "profiling did not run each dispatch exactly once");
 }
 
 // Preparing a dispatch compiles its pipeline without submitting anything, so
@@ -873,8 +879,11 @@ TEST(PreparedPipelinesCompileAhead) {
             "submitting a prepared dispatch compiled its pipeline again");
     ComputeDispatch oversized = dispatch;
     oversized.threadsPerThreadgroup = {4096, 1, 1};
+    // Apple7/8 name the dispatch and the pipeline; Apple9 and later give upstream's words.
     rejects([&] { backend.preparePipelines({&oversized, 1}); },
-            "threadsPerThreadgroup exceeds pipeline capability",
+            backend.capabilities().isApple7Or8()
+                ? "threadsPerThreadgroup 4096 exceeds pipeline 'test_add_u32' capability"
+                : "threadsPerThreadgroup exceeds pipeline capability",
             "a dispatch past its pipeline's thread limit was prepared");
     ComputeDispatch missing = dispatch;
     missing.pipelineName = "does_not_exist";
@@ -904,6 +913,39 @@ TEST(FunctionConstantsSpecializePipelines) {
     }
     require(*value == 11 && BackendInstrumentation::cachedPipelines(backend) == 2,
             "function constants did not specialize a pipeline per value");
+}
+
+// A pipeline sets every one of its function's function constants, value i at
+// index i: Metal would run one left unset as zero. One short of them is refused
+// with nothing cached or run; values the function does not declare are not read.
+TEST(PipelinesSetEveryFunctionConstant) {
+    MetalBackend backend(metallib);
+    auto buffer = sharedBuffer(backend, sizeof(uint32_t));
+    auto *value = static_cast<uint32_t *>(buffer.contents());
+    *value = 0;
+    const auto dispatch = [&](std::string name, std::vector<uint32_t> constants) {
+        ComputeDispatch result{std::move(name), {{0, buffer}}, {}, {1, 1, 1}, {1, 1, 1}};
+        result.constants = std::move(constants);
+        return result;
+    };
+    // The backend checks constants on Apple7/8 only; on Apple9 Metal itself
+    // aborts on an unspecialized function, so the refusals are Apple7/8 tests.
+    if (backend.capabilities().appleGpuFamily < 9) {
+        const ComputeDispatch none = dispatch("test_add_constant_u32", {});
+        rejects([&] { (void)backend.submit(none); },
+                "pipeline test_add_constant_u32 sets 0 uint function constants of the function's 1",
+                "a pipeline short of its function's constants was created");
+        const ComputeDispatch unpadded = dispatch("test_add_constant3_u32", {5});
+        rejects([&] { backend.preparePipelines({&unpadded, 1}); },
+                "pipeline test_add_constant3_u32 sets 1 uint function constants of the function's 4",
+                "a pipeline short of its function's index-3 constant was created");
+        require(*value == 0 && backend.healthy() && BackendInstrumentation::cachedPipelines(backend) == 0,
+                "a refused pipeline ran, poisoned the backend or was cached");
+    }
+    (void)backend.submit(dispatch("test_add_constant_u32", {3}));
+    require(*value == 3, "a pipeline setting its function's constants did not run");
+    (void)backend.submit(dispatch("test_add_constant3_u32", {0, 1, 0, 5, 2}));
+    require(*value == 8, "a pipeline setting its function's index-3 constant among undeclared ones did not run");
 }
 
 // Each once; a failure throws the first in dispatch order, with the others cached. Serving has begun, so each counts.
@@ -1185,6 +1227,36 @@ TEST(AllocationDoesNotRequestResidency) {
                 " requests in " + std::to_string(elapsed.count()) + " s");
     std::cout << "PASS allocation does not request residency allocations=" << kAllocations
               << " requests=" << requests << '\n';
+}
+
+// The heartbeat requests the set while commands follow one another too, on
+// every GPU: on an M1 Pro whose heartbeat rested then, a 2K-token prompt left
+// the weights unwired and its first decode cycle took 216 ms instead of 57
+// (fork issue #177).
+TEST(HeartbeatRequestsWhileCommandsRun) {
+    constexpr auto kBusy = std::chrono::milliseconds(2500);
+    ResidencyCalls calls;
+    MetalBackend backend(metallib);
+    MetalBuffer used = sharedBuffer(backend, static_cast<uint64_t>(getpagesize()));
+    *static_cast<uint32_t *>(used.contents()) = 0;
+    const uint32_t count = 1, increment = 1;
+    const ComputeDispatch dispatch{"test_add_u32", {{0, used}},
+        {{1, &count, sizeof(count)}, {2, &increment, sizeof(increment)}},
+        {1, 1, 1}, {1, 1, 1}};
+    (void)backend.submitCommandAsync({&dispatch, 1}).wait();
+    require(waitFor([&] { return calls.requests != 0; }, std::chrono::seconds(1)),
+            "the set was not held before the commands");
+    const unsigned before = calls.requests;
+    uint32_t commands = 1;
+    const auto end = std::chrono::steady_clock::now() + kBusy;
+    for (; std::chrono::steady_clock::now() < end; ++commands)
+        (void)backend.submitCommandAsync({&dispatch, 1}).wait();
+    const unsigned busy = calls.requests - before;
+    require(busy >= 3, "the heartbeat requested residency " + std::to_string(busy) +
+                           " times in 2.5 s of commands");
+    require(*static_cast<const uint32_t *>(used.contents()) == commands,
+            "a command beside the heartbeat produced the wrong result");
+    require(calls.ends == 0, "the heartbeat ended residency within the keep-alive");
 }
 
 // Another thread drops buffers meanwhile, and the backend is destroyed with a buffer outliving it.
@@ -2014,6 +2086,73 @@ TEST(MalformedEventStepsRefused) {
             "a command of 511 signals did not run");
 }
 
+// A command split into command buffers by breaks (CommandGraph::split), as
+// prefill ends one at every layer: every buffer runs, and a command of as
+// many buffers as the queue holds completes; a break that names an
+// event, and one buffer more, are refused before anything is submitted.
+TEST(CommandBreaksSplitBuffers) {
+    using enum EventStep::Kind;
+    MetalBackend backend(metallib);
+    MetalBuffer buffer = sharedBuffer(backend, sizeof(uint32_t));
+    auto *value = static_cast<volatile uint32_t *>(buffer.contents());
+    *value = 0;
+    const uint32_t count = 1, one = 1;
+    CommandGraph graph;
+    std::vector<ComputeDispatch> chain;
+    for (uint32_t index = 0; index < 512; ++index) {
+        graph.add("test_add_u32", {buffer}, {1, 1, 1}, {1, 1, 1});
+        chain.push_back(addition(buffer, count, one));
+        if (index + 1 < 512) graph.split();
+    }
+    const std::vector<EventStep> steps(graph.command().events.begin(), graph.command().events.end());
+    require(steps.size() == 511 && steps.front().kind == Break && steps.front().before == 1 &&
+                steps.back().kind == Break && steps.back().before == 511,
+            "a graph's splits did not become breaks after their dispatches");
+    const std::vector<ComputeDispatch> dispatches(2, addition(buffer, count, one));
+    const SharedEvent event = backend.newSharedEvent();
+    rejects([&] { (void)backend.submitCommandAsync(Command{dispatches, std::vector<EventStep>{{1, event, 1, Break}}}); },
+            "takes no event", "a break naming an event was submitted");
+    std::vector<EventStep> breaks(512, EventStep{1, {}, 0, Break});
+    rejects([&] { (void)backend.submitCommandAsync(Command{dispatches, breaks}); },
+            "more command buffers than its queue holds", "a command of 513 buffers was submitted");
+    require(backend.healthy() && BackendInstrumentation::submittedCommands(backend) == 0,
+            "a refused break marked the backend unhealthy or submitted work");
+    auto submitted =
+        std::async(std::launch::async, [&] { return backend.submitCommandAsync(Command{chain, steps}).wait(); });
+    require(submitted.wait_for(std::chrono::seconds(30)) == std::future_status::ready,
+            "a command of 512 buffers did not finish");
+    const CommandTiming timing = submitted.get();
+    require(*value == 512 && timing.gpuSeconds > 0.0 && backend.healthy(),
+            "a command split by breaks did not run every buffer");
+}
+
+// A break after a host step commits its buffer only once the step returned, as
+// the buffers after a step are (HostSteps::commitAfter): the work it ends may
+// read what the step wrote, an expert load in a streamed prefill on Apple7/8,
+// which ends a buffer at every layer. Committed before the step returned, the
+// add between the step and the break ran ahead of the step's write.
+TEST(BreakAfterAHostStepWaitsForIt) {
+    using enum EventStep::Kind;
+    MetalBackend backend(metallib);
+    MetalBuffer buffer = sharedBuffer(backend, sizeof(uint32_t));
+    auto *value = static_cast<volatile uint32_t *>(buffer.contents());
+    *value = 0;
+    const uint32_t count = 1, one = 1;
+    const std::vector<ComputeDispatch> dispatches(3, addition(buffer, count, one));
+    uint32_t seen = 0;
+    const std::vector<EventStep> steps{{1, {}, 0, Host,
+                                        [&] {
+                                            seen = *value;
+                                            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                                            *value = 100;
+                                        }},
+                                       {2, {}, 0, Break}};
+    (void)backend.submitCommandAsync(Command{dispatches, steps}).wait();
+    require(seen == 1 && *value == 102 && backend.healthy(),
+            "the work between a host step and a break ran before the step returned (value " +
+                std::to_string(*value) + ", step saw " + std::to_string(seen) + ")");
+}
+
 // 100 pairs, more command buffers than a queue holds by default.
 TEST(EventPairsRunInOrder) {
     constexpr uint64_t kPairs = 100;
@@ -2133,7 +2272,13 @@ std::optional<bool> spinCheck(MetalBackend &backend, std::string_view test) {
     return std::nullopt;
 }
 
-// The spin's bound (60 ms or more) is far above both.
+// Whether awake host steps spin on this GPU: Apple7/8 run them as plain
+// ones, unchecked (checkHostStepSpin).
+bool spinsOnThisGpu(const MetalBackend &backend) { return backend.capabilities().appleGpuFamily >= 9; }
+
+// How long the GPU work after a host step may take to start: the spin's bound
+// (60 ms or more) is far above both, and a GPU idle through the step only wakes
+// up, at times slowly under the validation layer or other work.
 constexpr double kSpinningResumeSeconds = 0.01;
 constexpr double kIdleResumeSeconds = 0.05;
 
@@ -2156,7 +2301,8 @@ HostStepResumes hostSteps(const std::string &metallibPath) {
     const std::vector<ComputeDispatch> dispatches(kSteps + 1, addition(buffer, count, one));
     const std::thread::id submitter = std::this_thread::get_id();
     const std::optional<bool> spins = spinCheck(backend, "the awake host steps' resume");
-    require(spins.value_or(true), "a GPU spin through an awake host step did not see the CPU end it");
+    require(spinsOnThisGpu(backend) ? spins.value_or(true) : spins == false,
+            "a GPU spin through an awake host step did not see the CPU end it, or one ran on Apple7/8");
     HostStepResumes resumes{.spins = spins.value_or(false)};
     for (const bool awake : {false, true}) {
         const std::string kind = awake ? "awake" : "plain";
@@ -2263,8 +2409,10 @@ std::optional<double> firstCommandWithAnAwakeHostStep(const std::string &metalli
             "an awake host step in a fresh backend's first command did not run between its work");
     // What the check made of the first command, before anything checks again.
     const std::optional<bool> spins = BackendInstrumentation::hostStepSpinDecision(backend);
-    require(spins.value_or(true), "a GPU spin through an awake host step did not see the CPU end it");
-    if (!spins) {
+    const bool spinning = spinsOnThisGpu(backend);
+    require(spinning ? spins.value_or(true) : spins == false,
+            "a GPU spin through an awake host step did not see the CPU end it, or one ran on Apple7/8");
+    if (!spins && spinning) {
         std::cout << "SKIP a fresh backend's first awake host step: the GPU stayed too busy for the spin check "
                      "to decide\n";
         return std::nullopt;
@@ -2324,6 +2472,19 @@ TEST(HostStepSpinFallsBack) {
     const fs::path spinLibrary = directory.path() / "host-step.metallib";
     fs::copy_file(metallib, library);
     {
+        writeFile(spinLibrary, "not a metallib");
+        MetalBackend backend(library.string());
+        if (!spinsOnThisGpu(backend)) {
+            const std::string warnings = capturedStderr([&] { runAwakeSteps(backend); });
+            require(warnings.find(kNoSpinWarning) == std::string::npos && backend.healthy() &&
+                        BackendInstrumentation::awakeHostStepsSpin(backend) == false,
+                    "awake host steps on Apple7/8 checked their spin, warned or spun: " + warnings);
+            std::cout << "PASS awake host steps run as plain ones on Apple7/8, unchecked\n";
+            return;
+        }
+        fs::remove(spinLibrary);
+    }
+    {
         MetalBackend backend(library.string());
         fallsBack(backend, spinLibrary.string());
     }
@@ -2368,6 +2529,11 @@ TEST(HostStepSpinFallsBack) {
 // Only a GPU faster than the spins' bounds would show this; a later check spins.
 TEST(HostStepSpinEndedEarlyDecidesNothing) {
     MetalBackend backend(metallib);
+    if (!spinsOnThisGpu(backend)) {
+        require(BackendInstrumentation::awakeHostStepsSpin(backend) == false,
+                "awake host steps on Apple7/8 checked their spin");
+        return;
+    }
     std::optional<bool> decision;
     std::string warnings;
     {
@@ -2413,7 +2579,8 @@ TEST(PipelinesCreatedWhileServingAreCounted) {
         (void)capturedStderr([&] { (void)BackendInstrumentation::awakeHostStepsSpin(backend); });
     }
     (void)capturedStderr([&] { (void)spinCheck(backend, "a check after one that decided nothing"); });
-    require(backend.pipelinesCreatedWhileServing() == 3,
+    // Apple7/8 check no spin (spinsOnThisGpu), so they create no spin pipeline.
+    require(backend.pipelinesCreatedWhileServing() == (spinsOnThisGpu(backend) ? 3U : 2U),
             "a spin check after one that decided nothing created the spin's pipeline again");
 }
 
@@ -2444,6 +2611,7 @@ CFTimeInterval recordSpinRun(id command, SEL selector) {
 // so all of them run.
 TEST(HostStepCheckBoundsOutlastItsDelays) {
     MetalBackend backend(metallib);
+    if (!spinsOnThisGpu(backend)) return;
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     unreleased = [device newBufferWithLength:sizeof(uint32_t) options:MTLResourceStorageModeShared];
     checker = std::this_thread::get_id();
@@ -3252,6 +3420,11 @@ TEST_IN("latency", AwakeHostStepsBesideLongWorkResumePromptly) {
     constexpr uint32_t kSteps = 128, kCommands = 8, kCopyWords = 8u << 20;
     MetalBackend backend(metallib);
     const std::optional<bool> spins = spinCheck(backend, "awake host steps beside long work");
+    // Apple7/8 run awake host steps as plain ones (spinsOnThisGpu): no spin to resume from.
+    if (!spinsOnThisGpu(backend)) {
+      require(spins == false, "a GPU spin through an awake host step ran on Apple7/8");
+      return;
+    }
     require(spins.value_or(true), "a GPU spin through an awake host step did not see the CPU end it");
     if (!spins) return;
     const uint32_t copyWords = kCopyWords, one = 1;
@@ -3657,7 +3830,7 @@ void run(const std::string &metallibPath) {
             "recommended working set capability is missing");
     require(capabilities.maxBufferLengthBytes > 0,
             "maximum buffer length capability is missing");
-    require(capabilities.appleGpuFamily >= 9,
+    require(capabilities.appleGpuFamily >= splash::DeviceCapabilities::kMinimumAppleGpuFamily,
             "Apple GPU family capability is missing");
     require(capabilities.maxThreadgroupMemoryBytes >= 32 * 1024,
             "threadgroup memory capability is insufficient");

@@ -6,9 +6,14 @@
 
 namespace splash {
 
-// Apple9 (M3, M4) runs matrix operations on the FP32 pipe, Apple10 (M5) and Apple11 (M6) on a per-core
-// neural accelerator.
-enum class GpuClass : uint8_t { Apple9, Apple10, Apple11 };
+// The GPU classes kernel policy tells apart, by how a core runs matrix
+// operations: Apple7 (families 7 and 8: M1, M2) fp32-only, where the MPP path
+// runs far below the simdgroup MMA rate; Apple9 (family 9: M3, M4) on the FP32
+// pipe; Apple10 (family 10: M5) on a per-core neural accelerator; Apple11
+// (family 11 and later: M6) likewise, its accelerator no faster on 16 rows
+// than on 8 from 4.5 bits per weight. This fork accepts families from 7;
+// upstream refuses below 9.
+enum class GpuClass : uint8_t { Apple7, Apple9, Apple10, Apple11 };
 
 struct DeviceCapabilities {
     std::string deviceName = "unknown";
@@ -19,7 +24,7 @@ struct DeviceCapabilities {
     uint32_t macosMinor = 0;
     uint32_t macosPatch = 0;
     // Highest supported MTLGPUFamilyAppleN.
-    static constexpr uint32_t kMinimumAppleGpuFamily = 9;
+    static constexpr uint32_t kMinimumAppleGpuFamily = 7;
     uint32_t appleGpuFamily = 0;
     // Zero where IORegistry reports none; kernel policy then plans for kAssumedGpuCores.
     uint32_t gpuCoreCount = 0;
@@ -35,7 +40,10 @@ struct DeviceCapabilities {
     // skew and so change greedy output between starts. 0 without a core count.
     uint64_t memoryBytesPerSecond = 0;
 
+    [[nodiscard]] constexpr bool isApple7Or8() const noexcept { return appleGpuFamily == 7 || appleGpuFamily == 8; }
+
     [[nodiscard]] constexpr GpuClass gpuClass() const noexcept {
+        if (isApple7Or8()) return GpuClass::Apple7;
         return appleGpuFamily >= 11   ? GpuClass::Apple11
                : appleGpuFamily == 10 ? GpuClass::Apple10
                                       : GpuClass::Apple9;

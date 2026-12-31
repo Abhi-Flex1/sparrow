@@ -472,7 +472,8 @@ int runBitwise(Loaded &loaded) {
   const auto split = [&](uint64_t failing) {
     ane::ProgramInstrumentation::arm({.failingEvaluation = failing});
     ops::AneFfn ane(loaded.backend, operators.linear(), model::aneFfnLayers(model), {1, 1},
-                    {ops::AneFfn::kMinimumRows, ops::AneFfn::kTwoStepRows}, nullptr, std::nullopt,
+                    {ops::AneFfn::kMinimumRows, ops::AneFfn::twoStepRows(operators.calibration().simdgroupMma)},
+                    nullptr, std::nullopt,
                     ops::AneFfn::End::PostNorm);
     if (!failing) wide.warm(ane);
     const Run run = wide.run(ids, whole, 1, 1, &ane);

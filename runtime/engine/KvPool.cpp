@@ -1,4 +1,5 @@
 #include "engine/KvPool.hpp"
+#include "AppleSevenEight.hpp"
 #include "AwakeClock.hpp"
 
 #include <algorithm>
@@ -34,6 +35,8 @@ void KvPool::allocateRunwayExtent(uint32_t extent) {
 
 KvPool::RunwayHold::RunwayHold(KvPool &pool, std::optional<uint32_t> pages)
     : pool_(pool), pages_(pages.value_or(pool.runwayPages_)) {
+  if (pages_ > pool_.runwayPages_ && metal::hostUsesApple7Or8())
+    throw std::invalid_argument("the KV hold exceeds the startup runway");
   for (uint32_t page = 0; page < pages_; ++page) {
     try {
       if (const uint32_t extent = pool_.extentOf(page); pages && !pool_.extents_[extent].allocated)

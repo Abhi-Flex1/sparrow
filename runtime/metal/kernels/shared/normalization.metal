@@ -11,13 +11,21 @@ constant constexpr uint kNormChunk = kNormThreads * kNormColumns;
 // Rows of at most eight values per thread stream instead: a chunk would leave most threads idle.
 constant constexpr uint kNormStreamingWidth = kNormThreads * 8;
 
-// Columns begin + tid + 256 i of a row, zero past its end.
-template <class T>
+// Columns begin + tid + 256 i of a row, zero past its end. With Clamped
+// (Apple7/8's Table16F norms) every load is issued, at a column clamped
+// into the row, and the zero is selected after it: on an M2 Max the 27B's
+// decode norms then take 2.4% off a one-lane cycle, 0.8-1.1% at two to four.
+template <class T, bool Clamped = false>
 inline void load_norm_chunk(device const T *row, uint width, uint begin,
                             uint tid, thread T (&x)[kNormColumns]) {
   for (uint i = 0; i < kNormColumns; ++i) {
     const uint column = begin + tid + kNormThreads * i;
-    x[i] = column < width ? row[column] : T(0.0f);
+    if (Clamped) {
+      const T value = row[min(column, width - 1)];
+      x[i] = column < width ? value : T(0.0f);
+    } else {
+      x[i] = column < width ? row[column] : T(0.0f);
+    }
   }
 }
 
@@ -50,8 +58,8 @@ inline float rms_inverse_of(thread const T (&first)[kNormColumns],
 // Each simdgroup writes pairs of 64-column spans into the output and its consumer's table.
 template <class Table, class In, class W>
 inline void store_norm_spans(device const In *row_input, device const W *weight, device bfloat *output,
-                             device bfloat *table, device float *sums, float inverse, uint width, uint row,
-                             uint lane, uint sg) {
+                             device typename Table::Elem *table, device float *sums, float inverse, uint width,
+                             uint row, uint lane, uint sg) {
 #pragma clang fp reassociate(off)
   for (uint g = sg; g < width / 64; g += 8) {
     const uint k = g * 64 + lane * 2;
@@ -171,12 +179,25 @@ inline void norm_rms_residual_row(device const bfloat *rows, device const W *wei
 NORM_RMS_RESIDUAL(norm_rms_residual_e8_f32, float, RmsEpsilonE8)
 #undef NORM_RMS_RESIDUAL
 
-// A sublayer's post norm onto the stream, then the next sublayer's norm of it, in one dispatch (addRmsResidualRms).
-// Widths of whole 64-column spans.
-struct NoTable {};
+// The norm that ends a sublayer on the fp32 stream and the norm the next
+// sublayer reads of it, in one dispatch that reads the row once
+// (ops/Normalization.hpp, addRmsResidualRms), the two kernels it fuses'
+// expressions in their order (the same bits but where the compiler contracts
+// them otherwise): the row's post norm (Post) added to the stream in
+// place, as norm_rms_residual_row adds it, each thread its columns of the
+// register path, whose new values it squares in norm_rms_row's order; then
+// the stream's weighted RMS norm (Next) into bf16 rows, as norm_rms_row's
+// register path stores them, from those registers, or with a Table through
+// norm_rms_table's streaming path's stores (store_norm_spans): by
+// pairs of each simdgroup's 64-column spans, which read back the stream the
+// threadgroup wrote once a device barrier of the threadgroup orders it. A
+// chunk past the first is read again from the stream. Widths of whole spans.
+struct NoTable {
+  using Elem = bfloat;
+};
 template <class Table, class W, class Post, class Next>
 inline void norm_rms_residual_rms_row(device const bfloat *rows, device const W *post, device float *stream,
-                                      device const W *next, device bfloat *output, device bfloat *table,
+                                      device const W *next, device bfloat *output, device typename Table::Elem *table,
                                       device float *sums, uint width, uint row, uint tid, uint lane, uint sg,
                                       threadgroup float *reductions) {
 #pragma clang fp reassociate(off)
@@ -217,7 +238,7 @@ inline void norm_rms_residual_rms_row(device const bfloat *rows, device const W 
                                                       tid, lane, sg, reductions); \
   }
 #define NORM_RMS_RESIDUAL_RMS_TABLE(Name, Table, W, Post, Next) \
-  kernel void Name(NORM_RMS_RESIDUAL_RMS_ARGUMENTS(W), device bfloat *table [[buffer(5)]], \
+  kernel void Name(NORM_RMS_RESIDUAL_RMS_ARGUMENTS(W), device Table::Elem *table [[buffer(5)]], \
                    device float *sums [[buffer(6)]], constant uint &width [[buffer(7)]], \
                    NORM_RMS_RESIDUAL_RMS_THREADS) { \
     threadgroup float reductions[16]; \
@@ -227,6 +248,8 @@ inline void norm_rms_residual_rms_row(device const bfloat *rows, device const W 
 // Muse Glimmer's: post norms of 1e-8, norms of 1e-5, F32 weights.
 NORM_RMS_RESIDUAL_RMS(norm_rms_residual_e8_rms_e5_f32, float, RmsEpsilonE8, RmsEpsilonE5)
 NORM_RMS_RESIDUAL_RMS_TABLE(norm_rms_residual_e8_rms_table16_decode_e5_f32, gguf_sg::Table16, float, RmsEpsilonE8,
+                            RmsEpsilonE5)
+NORM_RMS_RESIDUAL_RMS_TABLE(norm_rms_residual_e8_rms_table16f_decode_e5_f32, gguf_sg::Table16F, float, RmsEpsilonE8,
                             RmsEpsilonE5)
 #undef NORM_RMS_RESIDUAL_RMS_TABLE
 #undef NORM_RMS_RESIDUAL_RMS
@@ -340,7 +363,7 @@ NORM_RMS_STAGED(norm_rms_staged_f32, packed_float4)
 // Writes the plain output and, from the same rounded values, the consumer's matrix operand table.
 template <class Table, class Epsilon = RmsEpsilon, class W, class In>
 inline void norm_rms_table(device const In *input, device const W *weight,
-                           device bfloat *output, device bfloat *table, device float *sums,
+                           device bfloat *output, device typename Table::Elem *table, device float *sums,
                            uint width, uint row, uint tid, uint lane, uint sg,
                            threadgroup float *reductions) {
 #pragma clang fp reassociate(off)
@@ -351,16 +374,26 @@ inline void norm_rms_table(device const In *input, device const W *weight,
     return;
   }
   constexpr uint Spans = kNormChunk / 64 / 8;  // per simdgroup and chunk
+  constexpr bool Clamped = metal::is_same_v<Table, gguf_sg::Table16F>;
   device const In *row_input = input + row * width;
   In x[kNormColumns];
-  load_norm_chunk(row_input, width, 0, tid, x);
+  load_norm_chunk<In, Clamped>(row_input, width, 0, tid, x);
   vec<In, 2> in[Spans];
   vec<W, 2> w[Spans];
   const auto load_spans = [&](uint begin) {
     for (uint j = 0; j < Spans; ++j) {
       const uint k = begin + (sg + 8 * j) * 64 + lane * 2;
-      in[j] = k < width ? vec<In, 2>(row_input[k], row_input[k + 1]) : vec<In, 2>(In(0.0f));
-      w[j] = k < width ? vec<W, 2>(weight[k], weight[k + 1]) : vec<W, 2>(W(0.0f));
+      if (Clamped) {
+        // As load_norm_chunk's: the pair is loaded at a clamped column.
+        const uint at = min(k, width - 2);
+        const vec<In, 2> iv(row_input[at], row_input[at + 1]);
+        const vec<W, 2> wv = vec<W, 2>(weight[at], weight[at + 1]);
+        in[j] = k < width ? iv : vec<In, 2>(In(0.0f));
+        w[j] = k < width ? wv : vec<W, 2>(W(0.0f));
+      } else {
+        in[j] = k < width ? vec<In, 2>(row_input[k], row_input[k + 1]) : vec<In, 2>(In(0.0f));
+        w[j] = k < width ? vec<W, 2>(weight[k], weight[k + 1]) : vec<W, 2>(W(0.0f));
+      }
     }
   };
   load_spans(0);
@@ -385,7 +418,7 @@ inline void norm_rms_table(device const In *input, device const W *weight,
 #define NORM_RMS_TABLE(Name, Table, In, W, ...) \
   kernel void Name(device const In *input [[buffer(0)]], \
       device const W *weight [[buffer(1)]], device bfloat *output [[buffer(2)]], \
-      device bfloat *table [[buffer(3)]], device float *sums [[buffer(4)]], \
+      device Table::Elem *table [[buffer(3)]], device float *sums [[buffer(4)]], \
       constant uint &width [[buffer(5)]], uint row [[threadgroup_position_in_grid]], \
       uint tid [[thread_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]], \
       uint sg [[simdgroup_index_in_threadgroup]]) { \
@@ -398,4 +431,9 @@ NORM_RMS_TABLE(norm_rms_table16_decode_f32, gguf_sg::Table16, bfloat, float)
 NORM_RMS_TABLE(norm_rms_table16_decode_e5, gguf_sg::Table16, bfloat, bfloat, RmsEpsilonE5)
 NORM_RMS_TABLE(norm_rms_table16_decode_e5_f32, gguf_sg::Table16, bfloat, float, RmsEpsilonE5)
 NORM_RMS_TABLE(norm_rms_table16_decode_f32_input_e5_f32, gguf_sg::Table16, float, float, RmsEpsilonE5)
+NORM_RMS_TABLE(norm_rms_table16f_decode, gguf_sg::Table16F, bfloat, bfloat)
+NORM_RMS_TABLE(norm_rms_table16f_decode_f32, gguf_sg::Table16F, bfloat, float)
+NORM_RMS_TABLE(norm_rms_table16f_decode_e5, gguf_sg::Table16F, bfloat, bfloat, RmsEpsilonE5)
+NORM_RMS_TABLE(norm_rms_table16f_decode_e5_f32, gguf_sg::Table16F, bfloat, float, RmsEpsilonE5)
+NORM_RMS_TABLE(norm_rms_table16f_decode_f32_input_e5_f32, gguf_sg::Table16F, float, float, RmsEpsilonE5)
 #undef NORM_RMS_TABLE

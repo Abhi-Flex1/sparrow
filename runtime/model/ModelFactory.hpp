@@ -58,6 +58,8 @@ struct ModelLoadOptions final {
   gguf::Float16Weights weights = gguf::Float16Weights::Published;
   VerifyRows verifyRows = VerifyRows::Auto;
   uint32_t lanes = ExecutionLimits::defaultLanes;
+  // Apple7/8: the adapter the sizing planned, or found absent; a load without a sizing looks for it itself.
+  std::optional<Inkling2LoopAdapter> adapter = {};
 };
 
 struct LoadedModel final {

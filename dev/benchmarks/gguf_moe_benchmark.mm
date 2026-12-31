@@ -4,6 +4,7 @@
 #include "../tests/engine/MoeFixture.hpp"
 #include "DispatchReplay.hpp"
 #include "metal/CommandGraph.hpp"
+#include "metal/GgufRepackPipelines.hpp"
 #include "metal/MetalBackend.hpp"
 #include "metal/abi/GgufRepack.h"
 #include "metal/abi/MoE.h"
@@ -24,6 +25,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -368,6 +370,7 @@ int timing(MetalBackend &backend, MoeShape shape, uint32_t rounds, bool int8, Fm
 
 // moe_expert_load into slot planes and gguf_repack into an image.
 int repackTiming(MetalBackend &backend, uint32_t rounds) {
+  const auto gpu = backend.capabilities().gpuClass();
   struct Case {
     const char *shape;
     Fmt gateUp, down;
@@ -449,7 +452,7 @@ int repackTiming(MetalBackend &backend, uint32_t rounds) {
       for (uint32_t l = 0; l < layers; ++l) {
         std::vector<uint32_t> ids(jobs);
         std::iota(ids.begin(), ids.end(), l * jobs);
-        graph.add("moe_expert_load",
+        graph.add(splash::metal::expertLoadPipeline(gpu),
                   {staging, upload(backend, ids.data(), ids.size() * 4, "repack-slots"),
                    upload(backend, sources.data() + uint64_t{l} * jobs * 3, jobs * 3 * 8, "repack-sources")},
                   load, {MoE::expertLoadGroups(params), jobs, 3}, {MOE_EXPERT_LOAD_THREADS, 1, 1});
@@ -500,7 +503,8 @@ int repackTiming(MetalBackend &backend, uint32_t rounds) {
       p.dst_plane1 = bytes1 ? static_cast<uint32_t>(bytes0) : 0;
       p.dst_meta = static_cast<uint32_t>(bytes0 + bytes1);
       CommandGraph graph;
-      graph.add("gguf_repack", {src, dst}, p, {(uint64_t{n} * (K / 32) + 255) / 256, 1, 1}, {256, 1, 1});
+      graph.add(splash::metal::ggufRepackPipeline(gpu), {src, dst}, p, {(uint64_t{n} * (K / 32) + 255) / 256, 1, 1},
+                {256, 1, 1});
       std::memset(dst.contents(), 0xA5, dst.sizeBytes());
       static_cast<void>(backend.submitCommandAsync(graph.dispatches()).wait());
       const uint8_t *image = static_cast<const uint8_t *>(dst.contents());
@@ -541,17 +545,22 @@ int main(int argc, const char *argv[]) {
     if (tiles || int8 || chained) args.erase(args.begin() + 2);
     const size_t count = args.size();
     const std::string shapeName = count > 2 ? args[2] : "35b";
-    const Fmt mlx = Fmt(GGUF_FMT_AF4G64);
-    const Fmt gateUp = count > 4 ? fmtNamed(args[4]) : int8 ? mlx : Q4K,
-              down = count > 5 ? fmtNamed(args[5]) : int8 ? mlx : Q5K,
-              shared = count > 6 ? fmtNamed(args[6]) : int8 ? mlx : Q80;
+    // Or HxIxExK: hidden H, intermediate I, E experts, top K, routed as the 35B's (softmax, a gated shared slice).
     uint32_t custom[4] = {};
     const bool sized = std::sscanf(shapeName.c_str(), "%ux%ux%ux%u", &custom[0], &custom[1], &custom[2], &custom[3]) == 4;
+    const bool inkling = shapeName == "inkling";
+    // The int8 passes take MLX affine 4- and 5-bit experts alone (quant_moe_int8_format): int8 runs af4g64
+    // throughout by default. Inkling-2-Mini's GGUF takes NVFP4 gate/up and NVFP4_64 down experts, whose blocks divide
+    // its K of 2304 and 1152.
+    const Fmt mlx = Fmt(GGUF_FMT_AF4G64);
+    const Fmt gateUp = count > 4 ? fmtNamed(args[4]) : int8 ? mlx : inkling ? NVFP4 : Q4K,
+              down = count > 5 ? fmtNamed(args[5]) : int8 ? mlx : inkling ? NVFP464 : Q5K,
+              shared = count > 6 ? fmtNamed(args[6]) : int8 ? mlx : Q80;
     const bool ungated = shapeName == "ungated";
-    const bool named = shapeName == "35b" || shapeName == "flash-next" || shapeName == "flint" || ungated;
+    const bool named = shapeName == "35b" || shapeName == "flash-next" || shapeName == "flint" || inkling || ungated;
     if (count < 2 || count > 7 || (!named && !sized) ||
         gateUp == FMT_COUNT || down == FMT_COUNT || shared == FMT_COUNT) {
-      std::cerr << "usage: gguf-moe-benchmark <metallib> [tiles|int8|chained] [35b|flash-next|flint|ungated|HxIxExK] "
+      std::cerr << "usage: gguf-moe-benchmark <metallib> [tiles|int8|chained] [35b|flash-next|flint|inkling|ungated|HxIxExK] "
                    "[rounds] [gate/up format] [down format] [shared format]\n";
       return 2;
     }
@@ -563,22 +572,37 @@ int main(int argc, const char *argv[]) {
       shape.sharedSlices = 2;
       shape.sharedGate = false;
     }
+    // Inkling-2-Mini's (model/Inkling2Loop.hpp): 128 experts of 1152, top 8, no shared expert, a selection bias, the
+    // routes scaled by 8, gate and up softcapped at 4 and 25.
+    if (inkling)
+      shape = {.hiddenSize = 2304,
+               .experts = 128,
+               .expertsPerToken = 8,
+               .expertIntermediateSize = 1152,
+               .router = splash::ops::MoeRouter::SigmoidNormalized,
+               .sharedSlices = 0,
+               .sharedGate = false,
+               .selectionBias = true,
+               .routedScale = 8.0F,
+               .gateSoftcap = 4,
+               .upSoftcap = 25};
     // Experts of two matrices beside a router of wider rows.
     if (ungated)
       shape = {.hiddenSize = 768, .experts = 512, .expertsPerToken = 10, .expertIntermediateSize = 4096,
                .router = splash::ops::MoeRouter::SigmoidNormalized, .sharedSlices = 0, .sharedGate = false,
                .selectionBias = true, .routedScale = 3.16f, .routerInputSize = 3072,
                .activation = splash::ops::ExpertActivation::ClampedSquare};
-    // Fixtures draw whole blocks, so a K of part of one would be read past its rows.
-    const auto blocksTile = [](Fmt f, uint32_t K) { return K % kQuantFormats[f].block_elements == 0; };
-    const uint32_t hidden = shape.hiddenSize, wide = shape.expertIntermediateSize;
-    if (!blocksTile(gateUp, hidden) || !blocksTile(down, wide) || !blocksTile(shared, hidden) ||
-        !blocksTile(shared, wide)) {
-      std::cerr << "gguf-moe-benchmark: " << fmtName(gateUp) << "/" << fmtName(down) << "/" << fmtName(shared)
-                << " do not tile " << hidden << "x" << wide << ": gate/up's blocks divide H, down's I and the shared "
-                << "format's both (e.g. 2304x1152x128x8 q4k iq4nl q80)\n";
-      return 2;
-    }
+    // A format whose block does not divide its projection's K would read past its rows' planes.
+    const auto divides = [](Fmt f, uint32_t k) { return k % kQuantFormats[f].block_elements == 0; };
+    for (const auto &[f, k, name] : {std::tuple{gateUp, shape.hiddenSize, "gate/up"},
+                                     std::tuple{down, shape.expertIntermediateSize, "down"},
+                                     std::tuple{shared, shape.sharedSlices ? shape.hiddenSize : 0u, "shared"},
+                                     std::tuple{shared, shape.sharedSlices ? shape.expertIntermediateSize : 0u, "shared"}})
+      if (!divides(f, k)) {
+        std::cerr << "gguf-moe-benchmark: " << name << " format " << fmtName(f) << "'s blocks of "
+                  << kQuantFormats[f].block_elements << " do not divide K = " << k << '\n';
+        return 2;
+      }
     try {
       const unsigned long rounds = count > 3 ? std::stoul(args[3]) : 20;
       // Paired differences need two rounds for a standard error; every timing adds one for warmup.

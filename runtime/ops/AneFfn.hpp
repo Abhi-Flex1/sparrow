@@ -29,6 +29,14 @@ class AneFfn final {
 public:
   // The program has a function every kProgramStep rows; a step runs on the smallest that holds it.
   static constexpr uint32_t kProgramStep = 128, kMinimumRows = 512, kMaximumRows = SPLASH_PREFILL_TOKEN_BUDGET;
+  static constexpr uint32_t kMmaMinimumRows = 128;
+  static constexpr uint32_t kMmaTwoStepRows = 6 * kProgramStep + 1;
+  [[nodiscard]] static constexpr uint32_t minimumFunctionRows(bool mma) noexcept {
+    return mma ? kMmaMinimumRows : kMinimumRows;
+  }
+  [[nodiscard]] static constexpr uint32_t twoStepRows(bool mma) noexcept {
+    return mma ? kMmaTwoStepRows : kTwoStepRows;
+  }
   static_assert(kMaximumRows >= kMinimumRows && (kMaximumRows - kMinimumRows) % kProgramStep == 0,
                 "the functions cover the chunks the split takes");
   // The least rows of a command run in two steps, so that each half fills the least function.
@@ -75,14 +83,27 @@ public:
   [[nodiscard]] static uint32_t rotateThreads(uint32_t hidden) noexcept;
   // The ANE takes from one to all but one of these units.
   [[nodiscard]] static uint32_t units(std::span<const SwiGluProjections> layers);
+  // Split-K scratch for the GPU's narrower gate/up projections at every share.
+  [[nodiscard]] static LinearScratchSize prefillScratchSize(const Linear &linear, ProjectionShape gate, uint32_t rows);
+
   // Some Neural Engine compilers refuse a dimension past 16,384; the channels are the only one the share sets.
   static constexpr uint32_t kMostAneChannels = 16384;
   // The most of `units` the ANE takes within kMostAneChannels, all but one at most.
   [[nodiscard]] static uint32_t limitedUnits(uint32_t units) noexcept;
   [[nodiscard]] static uint64_t plannedBytes(std::span<const SwiGluProjections> layers, Shares shares,
                                              End end = End::Residual);
-  // The functions' rows, ascending, by kind of command; splits of the same shares run the same program.
-  [[nodiscard]] static std::array<std::vector<uint32_t>, 2> programRows(Shares shares);
+  // The functions' rows, ascending, by kind of command; splits of the same shares run the same program. On Apple7/8
+  // (`mma`), whose programs hold functions of fewer rows too, a split over `hidden` inputs that takes two steps from
+  // `twoSteps` rows gives up functions until its program binds at most kMostProgramSurfaces: the halves no such command
+  // runs first, then those whose chunks pad least on the next. No `hidden` counts no surfaces.
+  [[nodiscard]] static std::array<std::vector<uint32_t>, 2> programRows(Shares shares, bool mma = false,
+                                                                        uint32_t hidden = 0, uint32_t twoSteps = 0);
+  // The most inputs and outputs the functions of one program bind in all: an M1 Max's compiler (macOS 26.7) takes 255
+  // and refuses 256, whatever the functions' rows and channels, and names no reason (#195).
+  static constexpr uint32_t kMostProgramSurfaces = 255;
+  // What the program of `shares` over `hidden` inputs with functions of `rows` binds: programInputs() and each output.
+  [[nodiscard]] static uint32_t programSurfaces(Shares shares, uint32_t hidden,
+                                                const std::array<std::vector<uint32_t>, 2> &rows);
   // Tells calibrations apart by the layers' shapes and formats and by the Int8Activations of `linear`.
   [[nodiscard]] static std::string calibrationKey(std::span<const SwiGluProjections> layers, const Linear &linear);
 
@@ -141,6 +162,8 @@ public:
   void restore() noexcept;
 
 private:
+  // Whether the GPU is Apple7/8, whose split has functions of fewer rows and its own two-step limit.
+  [[nodiscard]] bool mma() const noexcept { return linear_.calibration().simdgroupMma; }
   friend class ane_ffn::Measurement;
 
   // Channels, and the segments of the hidden inputs and of down's inputs the ANE takes.

@@ -61,6 +61,15 @@ double parseDecodeShare(std::string_view value) {
   return result;
 }
 
+constexpr uint32_t kMaximumPrefillBoundMilliseconds = 600'000;
+
+double parseAneFfnShare(std::string_view value) {
+  double result = 0.0;
+  if (!parseFinite(value, result) || !(result >= 0.0 && result < 1.0))
+    throw UsageError("--ane-ffn-share requires a share in [0, 1)");
+  return result;
+}
+
 // Whole milliseconds, up to the loop stall after which the server takes the engine for hung.
 double parseDecodeGap(std::string_view value) {
   uint32_t milliseconds = 0;
@@ -108,7 +117,7 @@ model::ModelDescriptor inspectModel(const std::filesystem::path &root,
 
 } // namespace
 
-NativeArguments parseNativeArguments(int argc, const char *const *argv) {
+NativeArguments parseNativeArguments(int argc, const char *const *argv, bool apple7Or8) {
   if (argc < 5)
     throw UsageError("serve-native requires MODEL_DIRECTORY, MAX_CONTEXT and MAX_MEMORY_BYTES");
   NativeArguments result;
@@ -116,6 +125,10 @@ NativeArguments parseNativeArguments(int argc, const char *const *argv) {
   // Read once the model's own context is known.
   std::optional<std::string_view> relaunchContext;
   std::optional<std::filesystem::path> loopAdapter;
+  std::optional<double> aneFfnShare;
+  std::optional<uint32_t> aneFfnMinimumRows;
+  bool boundPrefill = true;
+  uint32_t prefillBound = 0;
   int next = 5;
   if (next < argc && !std::string_view(argv[next]).starts_with("--")) {
     const std::string_view quota(argv[next++]);
@@ -193,6 +206,26 @@ NativeArguments parseNativeArguments(int argc, const char *const *argv) {
       resources.kvSpillAlways = true;
     } else if (option == "--ane") {
       resources.aneFfn.enabled = isFirst("on", "off");
+    } else if (apple7Or8 && option == "--ane-ffn-share") {
+      aneFfnShare = parseAneFfnShare(value);
+    } else if (apple7Or8 && option == "--ane-ffn-minimum-rows") {
+      uint32_t rows = 0;
+      if (!parsePositive(value, rows))
+        throw UsageError("--ane-ffn-minimum-rows requires a positive row count");
+      aneFfnMinimumRows = rows;
+    } else if (apple7Or8 && option == "--prefill-mode") {
+      boundPrefill = isFirst("bounded", "full");
+    } else if (apple7Or8 && option == "--prefill-bound-ms") {
+      if (!parsePositive(value, prefillBound) || prefillBound > kMaximumPrefillBoundMilliseconds)
+        throw UsageError("--prefill-bound-ms requires 1 to 600000");
+    } else if (apple7Or8 && option == "--prefill-bound-scope") {
+      result.prefillBoundPerBuffer = isFirst("buffer", "command");
+    } else if (apple7Or8 && option == "--contended-prefill-rows") {
+      if (!parsePositive(value, result.contendedPrefillRows) ||
+          !isValidContendedFloorRows(result.contendedPrefillRows))
+        throw UsageError("--contended-prefill-rows requires a power of two in [" +
+                         std::to_string(kMinimumContendedPrefillRows) + ", " +
+                         std::to_string(model::ExecutionLimits::prefillTokenBudget) + "]");
     } else if (option == "--ane-calibration") {
       if (value != "again")
         throw UsageError("--ane-calibration requires again");
@@ -220,6 +253,14 @@ NativeArguments parseNativeArguments(int argc, const char *const *argv) {
       throw UsageError("unexpected argument " + std::string(option));
     }
   }
+  result.prefillCommandMilliseconds = !boundPrefill   ? kUnboundedPrefillCommand
+                                      : prefillBound ? static_cast<double>(prefillBound)
+                                                     : kDefaultPrefillCommandMilliseconds;
+  if (aneFfnMinimumRows && !aneFfnShare)
+    throw UsageError("--ane-ffn-minimum-rows requires --ane-ffn-share");
+  if (aneFfnShare && !resources.aneFfn.enabled)
+    throw UsageError("--ane-ffn-share requires --ane on");
+  if (aneFfnShare) resources.aneFfn.given = AneFfnSetting::fromGiven(aneFfnShare, aneFfnMinimumRows).given;
   if (!resources.persistentCacheKey.empty() && !resources.cacheDisk.automatic && !resources.cacheDisk.bytes)
     throw UsageError("--persistent-cache requires an SSD cache, which MAX_CACHE_DISK_BYTES 0 turns off");
   if (resources.cacheDiskWritesPerDay && !resources.cacheDisk.automatic && !resources.cacheDisk.bytes)

@@ -405,7 +405,7 @@ metal::CommandGraph caseGraph(const AttentionFixture &fixture, const QsaBlocks &
                                        {indexer->records, indexer->counts, indexer->laneRecords, indexer->keys,
                                         ops::laneTable({indexer->pending}), 0},
                                        indexer->blockKeys, {indexer->norm, true}, indexer->inverseFrequencies, 1.0F,
-                                       rows);
+                                       rows, plans.calibration().simdgroupMma);
       BlockIndexer::addTreeSelect(graph, indexer->queries, indexer->blockKeys, indexer->scores, qsa.bitmaps,
                                   indexer->rowMasks, rows, indexer->selectScratch);
     } else {
@@ -415,7 +415,8 @@ metal::CommandGraph caseGraph(const AttentionFixture &fixture, const QsaBlocks &
       const ops::IndexerSequence sequence{plan.rows, plan.histories[0], indexer->tables[0], 0,
                                           kQsaTopBlocks, qsa.words};
       BlockIndexer::addPool(graph, {indexer->records, indexer->counts[0], indexer->keys, indexer->pending[0]},
-                            {indexer->norm, true}, indexer->inverseFrequencies, 1.0F, sequence);
+                            {indexer->norm, true}, indexer->inverseFrequencies, 1.0F, sequence,
+                            plans.calibration().simdgroupMma);
       BlockIndexer::addSelect(
           graph, indexer->queries, indexer->scores, indexer->scoreRows, qsa.bitmaps, sequence,
           plans.indexerCodes(plan.rows, BlockIndexer::completeBlocks(sequence.firstPosition, plan.rows)));

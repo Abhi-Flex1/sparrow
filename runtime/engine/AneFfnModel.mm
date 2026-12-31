@@ -21,6 +21,7 @@ AneFfnModel aneFfnModel(metal::MetalBackend &backend, const model::LoadedModel &
   model.unavailable = [] { return ane::unavailable(); };
   model.units = ops::AneFfn::units(*layers);
   model.layers = static_cast<uint32_t>(layers->size());
+  model.simdgroupMma = operators.calibration().simdgroupMma;
   const ops::AneFfn::End end =
       std::visit([](const auto &layout) { return layout.ffnEndsOnResidual; }, loaded.descriptor.target)
           ? ops::AneFfn::End::Residual

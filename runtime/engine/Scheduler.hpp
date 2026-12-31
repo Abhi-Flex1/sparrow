@@ -30,6 +30,15 @@ enum class Phase : uint8_t {
   Failed,
 };
 
+// On M1 and M2 a full prefill chunk over a long context takes up to a
+// minute, and macOS aborts a Metal command buffer that holds the GPU while
+// the display needs it (ImpactingInteractivity); under desktop load an M2 Max
+// aborted 3-5 s buffers but not 3 s ones. A prefill command ends a buffer at
+// every layer, and an isolated prefill command keeps each buffer within this
+// bound; short contexts still get a whole chunk.
+inline constexpr double kDefaultPrefillCommandMilliseconds = 2000.0;
+inline constexpr double kUnboundedPrefillCommand = std::numeric_limits<double>::infinity();
+
 // The default of --decode-gap, which the server's must match.
 inline constexpr double kDefaultDecodeGapMilliseconds = 500.0;
 
@@ -40,7 +49,47 @@ struct SchedulerConfig final {
   double decodeGapMilliseconds = kDefaultDecodeGapMilliseconds;
   // The share of prefill time that overdue long prompts may take from lanes that would lead them otherwise.
   double longPromptShare = 0.35;
+  // An isolated command (one run whole while nothing of its priority
+  // decodes) holds no more rows than the last measured command's time a row
+  // fits in this many milliseconds per Metal command buffer times `buffers`
+  // of them (model::Model::prefillCommandBuffers); kUnboundedPrefillCommand,
+  // the scheduler's default (the engine's is
+  // kDefaultPrefillCommandMilliseconds), keeps whole chunks.
+  double isolatedBoundMilliseconds = kUnboundedPrefillCommand;
+  uint32_t isolatedBuffers = 1;
+  bool reportPrefillBound = false;
+  // A leader's rows that finish its prompt more than two multiples of this
+  // long and at most kPrefillTailRows past one end on that multiple, the
+  // rest in a later command, and the isolated bound keeps whole multiples of
+  // it (model::Model::prefillTailAlignment); none for zero. No tail is left
+  // where the command's rows reach the model's least rows
+  // (CommandLimits::minimumUnitRows) but would fall below them without it.
+  uint32_t tailAlignment = 0;
+  // The fewest rows a contended cut leaves a unit, before the model's least
+  // rows (cutRows); zero for Scheduler::kFloorRows (kDefaultContendedFloorRows).
+  uint32_t contendedFloorRows = 0;
 };
+
+// The contended floor's bounds: a power of two from the minimum matrix shape
+// to a chunk, so halving from a chunk lands on it exactly.
+inline constexpr uint32_t kMinimumContendedPrefillRows = 64;
+// Upstream's floor: smaller cuts lose prefill throughput (17% fewer rows a
+// second on an M6 below 512 rows).
+inline constexpr uint32_t kDefaultContendedFloorRows = 512;
+// Apple GPU families 7 and 8 (M1, M2) default to 256 rows: on an M2 Pro,
+// floors of 64 / 256 / 512 rows ran contended prefill at 69.5 / 99.9 / 107.7
+// tok/s with decode gaps of at most 1154 / 2980 / 5430 ms (p95 about 160 ms
+// for all three), so 256 keeps most of 512's prefill rate at about half its
+// longest decode gap, and crosses the 256-row Neural Engine FFN split.
+inline constexpr uint32_t kAppleSevenEightContendedFloorRows = 256;
+[[nodiscard]] constexpr uint32_t defaultContendedFloorRows(uint32_t appleGpuFamily) noexcept {
+  return appleGpuFamily == 7 || appleGpuFamily == 8 ? kAppleSevenEightContendedFloorRows
+                                                    : kDefaultContendedFloorRows;
+}
+[[nodiscard]] constexpr bool isValidContendedFloorRows(uint32_t rows) noexcept {
+  return rows >= kMinimumContendedPrefillRows && rows <= model::ExecutionLimits::prefillTokenBudget &&
+         !(rows & (rows - 1));
+}
 
 struct RequestSpec final {
   uint64_t id = 0;
@@ -130,6 +179,11 @@ struct SchedulerSnapshot final {
   uint64_t boundCuts = 0;
   // Plans that left out a lane because a command takes only so many lanes that may hold Index pages.
   uint64_t indexPageConflicts = 0;
+  // The isolated prefill bound per command buffer in effect
+  // (SchedulerConfig::isolatedBoundMilliseconds); a restart after a
+  // display-stall abort lowers it. kUnboundedPrefillCommand reports as null.
+  double prefillBoundMilliseconds = kDefaultPrefillCommandMilliseconds;
+  bool reportPrefillBound = false;
   // The timed units by what sized them. longPromptMilliseconds: what overdue long prompts took from their share.
   struct Units final {
     model::LatencyStats milliseconds;
@@ -317,6 +371,10 @@ private:
   [[nodiscard]] double predicted(std::span<const model::PrefillLane> lanes) const;
   // The rows that the decode gap holds, never fewer than the floor's, or the prompt's rest whole or in two even halves.
   [[nodiscard]] std::pair<uint32_t, UnitCause> cutRows(const Lane &leader, uint32_t most) const;
+  // The rows of an isolated command of the leader within the isolated bound, at the last command's time a row.
+  [[nodiscard]] uint32_t isolatedRows(const Lane &leader) const;
+  // The leader's rows less a short tail past a multiple of the tail alignment, where they finish its prompt.
+  [[nodiscard]] uint32_t trimmedTail(const Lane &leader, uint32_t rows) const;
   // The first rows that run ahead of the others' table reads.
   [[nodiscard]] model::PrefillLead leadBesideReads(const Lane &lane, uint32_t rows, uint32_t passes,
                                                    std::span<const double> read) const;

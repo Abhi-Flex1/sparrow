@@ -1,4 +1,4 @@
-name: Watch upstream Splash releases
+name: Watch upstream paperniuk/splash (1.9.x-m1) releases
 
 on:
   schedule:
@@ -13,22 +13,22 @@ jobs:
   check-upstream:
     runs-on: ubuntu-latest
     steps:
-      - name: Check latest incoai/splash release
+      - name: Check latest paperniuk/splash 1.9.x-m1 release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          LATEST=$(gh api repos/incoai/splash/releases/latest --jq '.tag_name')
-          echo "Latest upstream Splash release: $LATEST"
-          CURRENT="1.9.3"
+          LATEST=$(gh api repos/paperniuk/splash/releases/latest --jq '.tag_name')
+          echo "Latest upstream paperniuk/splash release: $LATEST"
+          CURRENT="1.9.3-m1"
           if [ "$LATEST" = "$CURRENT" ]; then
             echo "Already synced to $CURRENT."
             exit 0
           fi
-          TITLE="Upstream Splash $LATEST released — sync Sparrow"
+          TITLE="Upstream paperniuk/splash $LATEST released — sync Sparrow"
           EXISTING=$(gh issue list --repo "${{ github.repository }}" --state all --search "$TITLE in:title" --json number --jq 'length')
           if [ "$EXISTING" -eq 0 ]; then
             gh issue create \
               --repo "${{ github.repository }}" \
               --title "$TITLE" \
-              --body "Upstream [incoai/splash](https://github.com/incoai/splash/releases/tag/$LATEST) released \`$LATEST\` (Sparrow is currently based on \`$CURRENT\`).\n\nSync checklist:\n- [ ] \`git fetch upstream --tags\`\n- [ ] Rebase/merge Sparrow engine changes onto \`$LATEST\`\n- [ ] Run \`--verify-rows all\` (\`δ=0, temp=0\`) bit-exactness check\n- [ ] Benchmark 16k / 32k on 16GB Apple Silicon Mac\n- [ ] Tag \`v$LATEST-sparrow.1\` and publish GitHub Release"
+              --body "Upstream [paperniuk/splash](https://github.com/paperniuk/splash/releases/tag/$LATEST) released \`$LATEST\` (Sparrow is currently based on \`$CURRENT\`).\n\nSync checklist:\n- [ ] \`git fetch paperniuk --tags\`\n- [ ] Rebase/merge Sparrow engine patch onto \`$LATEST\`\n- [ ] Compile universal M1–M6 binary (\`make -j4 all\`)\n- [ ] Run \`--verify-rows all\` (\`δ=0, temp=0\`) bit-exactness check on M3\n- [ ] Benchmark 16K / 32K on 16GB Apple Silicon Mac (and solicit M1/M2 Beta feedback)\n- [ ] Rebuild \`Sparrow.dmg\` & CLI tarball and publish GitHub Release"
           fi

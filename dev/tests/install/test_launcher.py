@@ -455,6 +455,7 @@ class LauncherTests(unittest.TestCase):
     def test_the_apps_launch_options_are_the_serve_options(self):
         # The app's table (LaunchOption.all), but for the options the app sets itself.
         with (
+            mock.patch.object(serve_options, "apple7_or_8", lambda: True),
             mock.patch("sys.stdout", io.StringIO()) as output,
             self.assertRaises(SystemExit),
         ):
@@ -1239,9 +1240,9 @@ class LauncherTests(unittest.TestCase):
 
     def test_unsupported_mac_is_refused_before_any_download(self):
         reason = (
-            "Splash needs Apple GPU family 9 or newer (M3 or later) on macOS 26.4 "
-            "or newer; this Mac has Apple M2 Max (Apple GPU family 8) on macOS "
-            "26.4.1 (apple_gpu_family_9_required)"
+            "Splash needs Apple GPU family 7 or newer (M1 or later) on macOS 26.4 "
+            "or newer; this Mac has Apple A13 (Apple GPU family 6) on macOS "
+            "26.4.1 (apple_gpu_family_7_required)"
         )
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -47,7 +47,10 @@ public:
 
   [[nodiscard]] explicit operator bool() const noexcept;
   [[nodiscard]] uint64_t sizeBytes() const noexcept;
-  // Of the whole base allocation; its views all report the same.
+  // This view's byte offset into its base allocation, including Private storage.
+  [[nodiscard]] uint64_t offsetBytes() const noexcept;
+  // The base allocation's MTLResource.allocatedSize, as memoryStats() counts
+  // it; views of one allocation all report it.
   [[nodiscard]] uint64_t allocatedBytes() const noexcept;
   [[nodiscard]] BufferStorage storage() const noexcept;
   // Null for private buffers and for released memory.
@@ -58,6 +61,12 @@ public:
   [[nodiscard]] uint64_t gpuAddress() const;
   // The same allocation and range; never reads the contents.
   [[nodiscard]] bool sameView(const MetalBuffer &other) const noexcept;
+  // Bytes [offsetBytes, offsetBytes + lengthBytes) of this view, as
+  // MetalBackend::view makes them of its backend's buffers.
+  [[nodiscard]] MetalBuffer view(uint64_t offsetBytes, uint64_t lengthBytes) const;
+  // Whether the first `bytes` bytes of this view and of `other` (its first
+  // `otherBytes`) hold a byte in common: views of one allocation whose ranges
+  // intersect, at whatever offsets. Metadata only, as sameView.
   [[nodiscard]] bool overlaps(const MetalBuffer &other, uint64_t bytes) const noexcept {
     return overlaps(other, bytes, bytes);
   }
@@ -168,7 +177,8 @@ enum class HostStepGpu : uint8_t {
 // the command on a Wait unmet after supervision::kGpuWaitLimit; a host step's work may take longer. The work behind a
 // Hold is encoded with the rest and goes to the GPU once CommandTicket::proceed() was called; a command has at most one.
 struct EventStep {
-  enum class Kind : uint8_t { Signal, Wait, Host, Hold };
+  // Break ends the Metal command buffer without an event, so that macOS can schedule other work inside a long command.
+  enum class Kind : uint8_t { Signal, Wait, Host, Hold, Break };
 
   // The step comes after this many of the command's dispatches.
   size_t before = 0;

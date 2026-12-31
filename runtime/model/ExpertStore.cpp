@@ -953,7 +953,7 @@ void ExpertStore::Impl::fill() {
       writeGrid(size, experts);
       metal::CommandGraph graph;
       ops::MoE::addExpertLoad(graph, staging, size.chunks, jobs, sources, size.load, experts,
-                              metal::IndirectGrid{grid, 0});
+                              metal::IndirectGrid{grid, 0}, backend.capabilities().gpuClass());
       static_cast<void>(backend.submitCommandAsync(graph.command()).wait());
     }
     block.resident = shape.experts;
@@ -976,7 +976,8 @@ void ExpertStore::Impl::fillBlock(uint32_t index) {
   stage(index, places.count, places.count, use, false);
   metal::CommandGraph graph;
   ops::MoE::addExpertLoad(graph, staging, size.chunks, jobs, sources, size.load,
-                          static_cast<uint32_t>(staged.size()), metal::IndirectGrid{grid, 0});
+                          static_cast<uint32_t>(staged.size()), metal::IndirectGrid{grid, 0},
+                          backend.capabilities().gpuClass());
   static_cast<void>(backend.submitCommandAsync(graph.command()).wait());
   forgetRepack();
   counters.uses[static_cast<size_t>(LoadUse::Prefill)].readBytes += use.readBytes;
@@ -1320,7 +1321,8 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed, 
         const auto s = static_cast<uint32_t>(slotsAt(index, capShare));
         const auto f = static_cast<uint32_t>(options.floorShare * double(slotsAt(index, plannedShare)));
         const ExpertChunkLayout cl =
-            streamedExpertChunkLayout(sp, s, f, needed, largest, elasticBytesOpt, 0, slotsAt(index, 1.0), guestChunk);
+            streamedExpertChunkLayout(sp, s, f, needed, largest, elasticBytesOpt, 0, slotsAt(index, 1.0), guestChunk,
+                                      options.floorChunkBytes);
         for (uint32_t chunk = cl.floorChunks; chunk < cl.chunks; ++chunk) {
           const uint64_t held = cl.held(chunk);
           for (size_t z = 0; z < 3; ++z)
@@ -1351,7 +1353,7 @@ ExpertStore::ExpertStore(metal::MetalBackend &backend, StreamedBlocks streamed, 
       const auto loan = static_cast<uint64_t>(double(options.loanBytes) * (streamedBytes(index) / allStreamed));
       size.chunkLayout = streamedExpertChunkLayout(slotPlanes, slots, floorSlots, needed, largest,
                                                    elasticBytesOpt, loan / slotBytes, slotsAt(index, 1.0),
-                                                   guestChunk);
+                                                   guestChunk, options.floorChunkBytes);
       loanLeft -= size.chunkLayout.loanSlots() * slotBytes;
     } else {
       size.chunkLayout = wholeExpertChunkLayout(slotPlanes, slots, largest);
@@ -1577,7 +1579,7 @@ void ExpertStore::addLoad(metal::CommandGraph &graph, std::span<const ops::MoeLo
         {impl.tables, impl.loadTables, impl.staging, impl.jobs, impl.sources, impl.grid});
     ops::MoE::addExpertLoad(graph, impl.staging, size.chunks, impl.jobs, impl.sources, size.load,
                             static_cast<uint32_t>(std::min<uint64_t>(routable, impl.places.count)),
-                            metal::IndirectGrid{impl.grid, 0});
+                            metal::IndirectGrid{impl.grid, 0}, impl.backend.capabilities().gpuClass());
   }
 }
 

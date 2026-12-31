@@ -1,12 +1,14 @@
 #pragma once
 
 #include "metal/CommandGraph.hpp"
+#include "metal/abi/DraftAttention.h"
 #include "metal/abi/ExecutionGeometry.h"
 #include "ops/LaneRows.hpp"
 #include "ops/LaneTable.hpp"
 
 #include <cstdint>
 #include <span>
+#include <string>
 
 namespace splash::ops {
 
@@ -35,22 +37,30 @@ struct DraftAttentionWorkspace final {
   uint64_t queryValuesBytes = 0;
 };
 
-// Made only by DraftAttention::plan, so that shape, rows, splits and workspace agree.
+// The keys of a split's tile; K64 is Apple7/8's, on simdgroup matrix operations.
+enum class DraftAttentionTile : uint8_t {
+  K128 = SPLASH_DRAFT_ATTENTION_TILE,
+  K64 = SPLASH_DRAFT_ATTENTION_TILE_K64,
+};
+
 class DraftAttentionPlan final {
 public:
   [[nodiscard]] DraftAttentionShape shape() const noexcept { return shape_; }
   [[nodiscard]] uint32_t lanes() const noexcept { return lanes_; }
   // Of each (lane, query group)'s history.
   [[nodiscard]] uint32_t splits() const noexcept { return splits_; }
+  [[nodiscard]] DraftAttentionTile tile() const noexcept { return tile_; }
+  [[nodiscard]] std::string splitPipeline() const;
   [[nodiscard]] DraftAttentionWorkspace workspace() const noexcept;
 
 private:
-  DraftAttentionPlan(DraftAttentionShape shape, uint32_t lanes, uint32_t splits)
-      : shape_(shape), lanes_(lanes), splits_(splits) {}
+  DraftAttentionPlan(DraftAttentionShape shape, uint32_t lanes, uint32_t splits, DraftAttentionTile tile)
+      : shape_(shape), lanes_(lanes), splits_(splits), tile_(tile) {}
 
   DraftAttentionShape shape_;
   uint32_t lanes_;
   uint32_t splits_;
+  DraftAttentionTile tile_;
 
   friend class DraftAttention;
 };
@@ -87,8 +97,13 @@ struct DraftDecodeAttentionBuffers final {
 
 class DraftAttention final {
 public:
-  // `splits`: 1 to SPLASH_DRAFT_ATTENTION_MOST_SPLITS.
-  [[nodiscard]] static DraftAttentionPlan plan(DraftAttentionShape shape, uint32_t lanes, uint32_t splits);
+  [[nodiscard]] static constexpr uint32_t maximumSplits(DraftAttentionTile tile) noexcept {
+    return tile == DraftAttentionTile::K64 ? SPLASH_DRAFT_SLIDING_WINDOW / SPLASH_DRAFT_ATTENTION_TILE_K64
+                                           : SPLASH_DRAFT_ATTENTION_MOST_SPLITS;
+  }
+  // Splits each (lane, query group)'s history `splits` ways, 1 to maximumSplits(tile).
+  [[nodiscard]] static DraftAttentionPlan plan(DraftAttentionShape shape, uint32_t lanes, uint32_t splits,
+                                               DraftAttentionTile tile = DraftAttentionTile::K128);
 
   static void addConvolution(metal::CommandGraph &graph,
                              DraftConvolutionBuffers buffers,

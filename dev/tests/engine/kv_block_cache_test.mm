@@ -545,8 +545,10 @@ void attendsThroughLocations(MetalBackend &backend, kv::Format format, uint32_t 
   const auto chunks = fixture.sequences();
   const ops::AttentionPlan verify =
       ops::PagedAttention::plan(std::span(chunks).first(lanes), kQueryHeads, plan.layout(),
-                                test::onCores(ops::kApple10Attention, 32),
-                                ops::Int8Activations::On, fixture.workspace(), ops::StepKind::Decode);
+                                test::onCores(ops::kApple10Attention, 32), ops::Int8Activations::On,
+                                fixture.workspace(), ops::StepKind::Decode, {},
+                                backend.capabilities().isApple7Or8() ? ops::AttentionTile::Register
+                                                                     : ops::AttentionTile::Mpp);
   // Lane 0 every other block and its own; lane 1 blocks 1, 2 and 5 of each page, so that a read passes over records.
   const uint32_t visible = std::max(histories[0], histories[1]) + rows, words = visible / kTokens / 32 + 1;
   const MetalBuffer masks = test::sharedBuffer(backend, uint64_t{lanes} * rows * words * sizeof(uint32_t));

@@ -123,7 +123,9 @@ public:
 
   // One prefill command and one decode step of every lane; `restoredScratch` gives the step scratch back and takes it
   // again, as an idle engine does.
-  std::vector<test::LaneLogits> runLanes(const std::vector<std::vector<uint32_t>> &prompts, bool restoredScratch = false) {
+  // With `verifyRows`, every lane's step holds that many rows and their logits.
+  std::vector<test::LaneLogits> runLanes(const std::vector<std::vector<uint32_t>> &prompts, bool restoredScratch = false,
+                                         uint32_t verifyRows = 0) {
     model::Runtime executor(context());
     model::RuntimeInstrumentation::captureTargetLogits(executor, true);
     if (restoredScratch) {
@@ -138,7 +140,9 @@ public:
               "the step scratch did not come back in one part");
       require(backend_.memoryStats().allocatedBytes == held, "the step scratch came back at another size");
     }
-    return TargetHarness::runLanes(executor, prompts);
+    if (verifyRows)
+      model::RuntimeInstrumentation::forceStepRows(executor, verifyRows * static_cast<uint32_t>(prompts.size()));
+    return TargetHarness::runLanes(executor, prompts, 0, verifyRows);
   }
 
   // The draft's lattice of the first decode step after the prompt (RuntimeInstrumentation::lastDraftLattice).
@@ -706,8 +710,8 @@ int runScratchLayout(metal::MetalBackend &backend) {
   return 0;
 }
 
-int runComparisons(Loaded &loaded) {
-  int failures = runScratchLayout(loaded.backend);
+// `failures` counts each check as it ends, so that a skip (splash::test::unlessUnvalidatable) keeps those before it.
+void runComparisons(Loaded &loaded, int &failures) {
   const model::Inkling2LoopLayout &layout = loaded.fixture.layout;
   const std::vector<uint32_t> &ids = loaded.ids;
   const uint32_t hidden = layout.hiddenSize, applications = layout.layers, tokens = layout.tokens();
@@ -770,7 +774,8 @@ int runComparisons(Loaded &loaded) {
   std::printf("%sstreamed experts, four lanes: a prefill of four sequences and a decode step of the four ran\n",
               finite ? "" : "FAIL: ");
   failures += !finite;
-  return failures + runDraftRows(loaded) + runSeededRows(loaded);
+  failures += runDraftRows(loaded);
+  failures += runSeededRows(loaded);
 }
 
 // On the kernels as serving compiles them.
@@ -865,6 +870,111 @@ int runBitwise(Loaded &loaded) {
   return failures;
 }
 
+// Layer 3 slides: its first visit pairs K/V in decode, but later visits gate their inputs separately. The reference has
+// no adapter. Its Q8 matrix copies the selected inputs directly, so merging introduces no quantization error.
+void checkLoraTarget(const char *metallib) {
+  namespace gg = test::gguf;
+  test::TemporaryDirectory dir("inkling2-lora");
+  Fixture f{.root = dir.path()};
+  const auto target = f.root / "target" / "fixture.gguf";
+  std::filesystem::create_directories(target.parent_path());
+  const auto descriptor = f.descriptor(captureIds(1));
+  test::writeSyntheticShard(f.root / "draft" / "model.safetensors",
+                            test::draftTensors(draftReading(f.layout, captureIds(1))));
+  auto tensors = gguf_fixtures::inkling2Tensors(f.layout, kSeed);
+  const auto metadata = gguf_fixtures::inkling2Metadata(f.layout);
+  const std::vector<gg::Key> adapterKeys{gg::stringKey("general.architecture", "inkling2_loop"),
+                                        gg::stringKey("general.type", "adapter"), gg::stringKey("adapter.type", "lora"),
+                                        gg::float32Key("adapter.lora.alpha", 32)};
+  metal::MetalBackend backend(metallib);
+  const bool apple7Or8 = backend.capabilities().isApple7Or8();
+  const auto forwardLoaded = [&](model::LoadedModel &loaded, size_t lanes) {
+    require(model::keyValueProjection(std::get<model::Inkling2LoopWeights>(loaded.target).layers.at(3)).has_value(),
+            "sliding fixture does not exercise the paired K/V projection");
+    Harness harness(backend, loaded);
+    std::vector<std::vector<uint32_t>> prompts{{11, 48, 85, 122}, {24, 61, 98, 135, 172}};
+    prompts.resize(lanes);
+    return harness.runLanes(prompts, false, 16);
+  };
+  const auto forward = [&](size_t lanes) {
+    auto loaded = model::loadModel(backend, f.root, descriptor);
+    return forwardLoaded(loaded, lanes);
+  };
+  constexpr uint32_t rank = 32;
+  for (const std::string projection : {"q", "k", "v", "output"}) {
+    const auto name = "blk.3.attn_" + projection + ".weight";
+    auto &w = *std::find_if(tensors.begin(), tensors.end(), [&](const auto &t) { return t.name == name; });
+    auto original = w.data;
+    const auto in = w.dims.at(0), out = w.dims.at(1);
+    const auto input = [&](uint64_t k) { return (13 * k + 7) % in; };
+    gg::Tensor a{name + ".lora_a", {in, rank}, model::ggml::kF32, gg::Bytes(in * rank * 4)};
+    gg::Tensor b{name + ".lora_b", {rank, out}, model::ggml::kF32, gg::Bytes(rank * out * 4)};
+    for (uint32_t k = 0; k < rank; ++k) gguf_fixtures::storeFloat(a.data, k * in + input(k), 1);
+    const uint64_t blocks = in / 32;
+    for (uint64_t j = 0; j < out; j += 2) {
+      const uint32_t k = (j / 2) % rank;
+      gguf_fixtures::storeFloat(b.data, j * rank + k, 1);
+      auto *row = w.data.data() + j * blocks * 34;
+      std::fill_n(row, blocks * 34, uint8_t{0});
+      for (uint64_t block = 0; block < blocks; ++block) {
+        const uint16_t one = 0x3c00;
+        std::memcpy(row + block * 34, &one, sizeof(one));
+      }
+    }
+    test::writeFile(target, gg::file(metadata, tensors));
+    const size_t lanes = 2;
+    if (!apple7Or8) {
+      const auto stockSize = model::streamableWeights(f.root, descriptor, {}, false);
+      auto stockLoaded = model::loadModel(backend, f.root, descriptor);
+      const auto stockFingerprint = stockLoaded.manifestFingerprintSha256;
+      const auto noAdapter = forwardLoaded(stockLoaded, 2);
+      test::writeFile(f.root / "lora.gguf", gg::file(adapterKeys, {a, b}));
+      const auto withSidecarSize = model::streamableWeights(f.root, descriptor, {}, false);
+      require(!withSidecarSize.adapter && withSidecarSize.loadedBytes == stockSize.loadedBytes,
+              "Apple9+ streamableWeights did not ignore lora.gguf");
+      const model::Inkling2LoopAdapter explicitAdapter(f.root, f.layout);
+      const auto planned =
+          model::targetGeometry(model::plannedTarget(backend, f.root, descriptor, {.adapter = explicitAdapter}));
+      require(planned.loraRank == 0, "Apple9+ plannedTarget did not ignore lora.gguf");
+      auto loadedWithSidecar = model::loadModel(backend, f.root, descriptor, {.adapter = explicitAdapter});
+      require(std::get<model::Inkling2LoopWeights>(loadedWithSidecar.target).loraRank == 0 &&
+                  loadedWithSidecar.manifestFingerprintSha256 == stockFingerprint,
+              "Apple9+ loadModel did not ignore lora.gguf");
+      require(forwardLoaded(loadedWithSidecar, 2) == noAdapter,
+              "Apple9+ logits changed with lora.gguf present");
+      test::writeFile(f.root / "lora.gguf", gg::Bytes{'b', 'a', 'd'});
+      auto loadedWithCorrupt = model::loadModel(backend, f.root, descriptor);
+      require(std::get<model::Inkling2LoopWeights>(loadedWithCorrupt.target).loraRank == 0 &&
+                  loadedWithCorrupt.manifestFingerprintSha256 == stockFingerprint,
+              "Apple9+ loadModel did not ignore corrupt lora.gguf");
+      std::filesystem::remove(f.root / "lora.gguf");
+      std::cout << "Inkling LoRA: ignored on Apple9+ (upstream parity) PASS\n";
+      return;
+    }
+    const auto noAdapter = forward(lanes);
+    test::writeFile(f.root / "lora.gguf", gg::file(adapterKeys, {a, b}));
+    const auto adapted = forward(lanes);
+    const auto single = projection == "q" ? forward(1) : decltype(adapted){};
+    std::filesystem::remove(f.root / "lora.gguf");
+    for (uint64_t j = 0; j < out; j += 2) {
+      const uint64_t i = input((j / 2) % rank);
+      w.data[(j * blocks + i / 32) * 34 + 2 + i % 32] = 1;
+    }
+    test::writeFile(target, gg::file(metadata, tensors));
+    const auto merged = forward(lanes);
+    for (size_t lane = 0; lane < lanes; ++lane)
+      for (const auto phase : {&test::LaneLogits::prompt, &test::LaneLogits::step}) {
+        const auto where =
+            name + " lane " + std::to_string(lane) + (phase == &test::LaneLogits::step ? " verify" : " prefill");
+        require(merged[lane].*phase != noAdapter[lane].*phase, where + ": ineffective reference");
+        require(adapted[lane].*phase == merged[lane].*phase, where + ": differs from merged Q8");
+      }
+    if (!single.empty()) require(single == forward(1), name + ": one-lane full verify differs from merged Q8");
+    w.data = std::move(original);
+  }
+  std::cout << "Inkling LoRA Q/K/V/O: prefill and 16-row verify against merged Q8 PASS\n";
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -880,6 +990,10 @@ int main(int argc, char **argv) {
         std::printf("wrote %s/target/inkling2-fixture.gguf and %s/prompt.u32\n", argv[3], argv[3]);
         return 0;
       }
+      if (argc == 3 && std::string_view(argv[2]) == "--lora") {
+        checkLoraTarget(argv[1]);
+        return 0;
+      }
       const bool bitwise = argc == 4 && std::string_view(argv[3]) == "bitwise";
       if (argc != 3 && !bitwise) {
         std::cerr << "usage: inkling2-target METALLIB FIXTURE_DIR [bitwise] | METALLIB --write-fixture DIR\n";
@@ -889,8 +1003,16 @@ int main(int argc, char **argv) {
       if (bitwise && splash::test::shaderValidation())
         throw std::runtime_error("bitwise runs without shader validation");
       Loaded loaded(argv[1], argv[2]);
-      const int failures = bitwise ? runBitwise(loaded) : runComparisons(loaded);
-      std::printf(failures ? "inkling2-target: %d failures\n" : "inkling2-target: passed\n", failures);
+      splash::test::skipUnvalidatableOn(loaded.backend.capabilities().isApple7Or8());
+      int failures = bitwise ? runBitwise(loaded) : runScratchLayout(loaded.backend);
+      // Skipped together: a run that a pipeline stops leaves its lane assigned, so no later run could start.
+      if (!bitwise)
+        splash::test::unlessUnvalidatable("the target's comparisons, draft rows and seeded rows",
+                                          [&] { runComparisons(loaded, failures); });
+      if (failures)
+        std::printf("inkling2-target: %d failures\n", failures);
+      else
+        std::printf("inkling2-target: %s\n", splash::test::passed("passed").c_str());
       return failures ? 1 : 0;
     } catch (const std::exception &error) {
       std::cerr << "inkling2-target: " << error.what() << '\n';

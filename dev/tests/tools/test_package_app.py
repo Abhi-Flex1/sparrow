@@ -14,8 +14,8 @@ from unittest import mock
 from dev.tools import package, package_app
 
 THIN_ARM64 = bytes.fromhex("cffaedfe0c000001")
-# SPARKLE_PUBLIC_KEY, as generate_keys printed it once (docs/package.md).
-RELEASE_KEY = "QAOqAR9iWlOPmkqq0XgbaAPjP8Y/X0lJwfd+W4a9kSc="
+# None on the M1/M2 port, whose app checks for no update.
+RELEASE_KEY = ""
 SPARKLE = "APP/Contents/Frameworks/Sparkle.framework"
 
 
@@ -102,13 +102,13 @@ class PackageAppTests(unittest.TestCase):
             self.assertEqual(engine.stat().st_mode & 0o777, 0o755)
 
     def test_info_plist_describes_the_bundle_assemble_lays_out(self):
-        # Sparkle checks a signature first, and asks on the second launch.
+        # Without a release key the app does not start Sparkle.
         info = package_app.info_plist("1.4.1-36-g6e9dfe3f", "1505", "26.4")
         info = plistlib.loads(plistlib.dumps(info))
         self.assertEqual(
             info,
             {
-                "CFBundleIdentifier": "ai.inco.splash",
+                "CFBundleIdentifier": "io.github.paperniuk.splash-m1",
                 "CFBundleName": "Splash",
                 "CFBundleDisplayName": "Splash",
                 "CFBundleExecutable": "Splash",
@@ -124,8 +124,6 @@ class PackageAppTests(unittest.TestCase):
                 "NSHumanReadableCopyright": "Copyright © Inco AI",
                 "SUFeedURL": "https://github.com/incoai/splash/releases/latest/"
                 "download/appcast.xml",
-                "SUPublicEDKey": RELEASE_KEY,
-                "SUVerifyUpdateBeforeExtraction": True,
             },
         )
 
@@ -168,7 +166,8 @@ class PackageAppTests(unittest.TestCase):
         # Every app shipped takes only updates signed by it: a new key strands them.
         self.assertEqual(package_app.SPARKLE_PUBLIC_KEY, RELEASE_KEY)
         # 32 bytes in base64. Sparkle refuses to start with any other.
-        self.assertEqual(len(base64.b64decode(RELEASE_KEY, validate=True)), 32)
+        if RELEASE_KEY:
+            self.assertEqual(len(base64.b64decode(RELEASE_KEY, validate=True)), 32)
 
     def test_sparkle_is_copied_with_its_links_and_without_its_xpc_services(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -314,11 +313,16 @@ class PackageAppTests(unittest.TestCase):
         self.assertEqual(
             self.signing_commands("-"),
             [
-                [*adhoc, "--identifier", "ai.inco.splash.engine", "engine/splash"],
                 [
                     *adhoc,
                     "--identifier",
-                    "ai.inco.splash.python",
+                    "io.github.paperniuk.splash-m1.engine",
+                    "engine/splash",
+                ],
+                [
+                    *adhoc,
+                    "--identifier",
+                    "io.github.paperniuk.splash-m1.python",
                     "python/bin/python3.13",
                 ],
                 [*adhoc, "python/lib/x.so"],
@@ -340,11 +344,16 @@ class PackageAppTests(unittest.TestCase):
         self.assertEqual(
             self.signing_commands(identity)[:7],
             [
-                [*signed, "--identifier", "ai.inco.splash.engine", "engine/splash"],
                 [
                     *signed,
                     "--identifier",
-                    "ai.inco.splash.python",
+                    "io.github.paperniuk.splash-m1.engine",
+                    "engine/splash",
+                ],
+                [
+                    *signed,
+                    "--identifier",
+                    "io.github.paperniuk.splash-m1.python",
                     "python/bin/python3.13",
                 ],
                 [*signed, "python/lib/x.so"],
@@ -394,7 +403,11 @@ class PackageAppTests(unittest.TestCase):
             [
                 *built,
                 ["codesign", "--force", "--sign", identity, "--timestamp"]
-                + ["--identifier", "ai.inco.splash.dmg", "FOLDER/Splash-1.5.0.dmg"],
+                + [
+                    "--identifier",
+                    "io.github.paperniuk.splash-m1.dmg",
+                    "FOLDER/Splash-1.5.0.dmg",
+                ],
             ],
         )
 

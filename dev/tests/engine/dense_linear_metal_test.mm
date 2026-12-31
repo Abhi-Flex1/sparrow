@@ -178,6 +178,9 @@ Projected testProjection(MetalBackend &backend, const DenseLinear &dense, uint32
   const std::string label = std::string(q8 ? std::string(kQuantFormats[format].name) + " " : "") +
                             epilogueName(epilogue) + " rows " + std::to_string(rows) + " " + std::to_string(outputs) +
                             "x" + std::to_string(inputs);
+  // Apple7/8's float tiles have no gated instance, which only Pixtral's tower asks for.
+  if (epilogue == DenseEpilogue::SiluGated && dense.kernel(rows, outputs, inputs, epilogue, format).starts_with("dense_linear_mma"))
+    return {};
   rng.seed(seed);
   const uint32_t padded = DenseLinear::paddedRows(rows);
   std::vector<float> x = randomBf16(size_t(padded) * inputs, 1.0F);
@@ -201,7 +204,7 @@ Projected testProjection(MetalBackend &backend, const DenseLinear &dense, uint32
   dense.add(graph, weights, outputs, inputs, bf16Buffer(backend, x),
             backend.view(output, 0, size_t(rows) * outputs * (residual ? 4 : 2)), rows, epilogue);
   const std::string kernel = graph.dispatches().front().pipelineName;
-  const std::string selected = dense.kernel(rows, outputs, epilogue, format);
+  const std::string selected = dense.kernel(rows, outputs, inputs, epilogue, format);
   require(kernel == selected, label + ": ran " + kernel + ", not its selection");
   require(!q8 || kernel.rfind(std::string("gguf_prefill_") + kQuantFormats[format].name + "_dense", 0) == 0,
           label + ": ran " + kernel + ", not its format's dense tile");
@@ -446,6 +449,7 @@ int main(int argc, char **argv) {
       const bool unjudged = argc == 3 && std::string_view(argv[2]) == "unjudged";
       require(argc == 2 || unjudged, "usage: dense-linear METALLIB [unjudged]");
       MetalBackend backend(argv[1]);
+      splash::test::skipUnvalidatableOn(backend.capabilities().isApple7Or8());
       const DenseLinear dense(backend.capabilities());
       for (const uint32_t rows : {1U, 65U, 130U}) {
         const bool kept = splash::test::validationKeeps(backend.capabilities().appleGpuFamily, GGUF_FMT_AF8G32, rows);
@@ -453,27 +457,40 @@ int main(int argc, char **argv) {
         for (uint32_t format = 0; format < GGUF_FMT_COUNT; ++format)
           for (const DenseEpilogue epilogue : kEpilogues)
             if (quant_affine_format(format))
-              (void)testProjection(backend, dense, rows, 256, 384, epilogue, splash::test::judges(kept), 17, format);
+              splash::test::unlessUnvalidatable(
+                  std::string(kQuantFormats[format].name) + epilogueName(epilogue) + " rows " + std::to_string(rows), [&] {
+                    (void)testProjection(backend, dense, rows, 256, 384, epilogue, splash::test::judges(kept), 17, format);
+                  });
       }
       if (unjudged) {
-        std::cout << "dense_linear_metal_test unjudged: PASS\n";
+        std::cout << "dense_linear_metal_test unjudged: " << splash::test::passed() << "\n";
         return 0;
       }
+      // A projection whose pipeline shader validation cannot compile is skipped (splash::test::unlessUnvalidatable).
+      const auto project = [&](uint32_t rows, uint32_t outputs, uint32_t inputs, DenseEpilogue epilogue, bool q8) {
+        splash::test::unlessUnvalidatable(
+            std::string(q8 ? "q8_0 " : "") + epilogueName(epilogue) + " rows " + std::to_string(rows), [&] {
+              (void)(q8 ? testProjection(backend, dense, rows, outputs, inputs, epilogue, true, 17, GGUF_FMT_Q80)
+                        : testProjection(backend, dense, rows, outputs, inputs, epilogue));
+            });
+      };
       for (const DenseEpilogue epilogue : kEpilogues)
         for (const uint32_t rows : {1U, 5U, 63U, 64U, 65U, 130U}) {
-          (void)testProjection(backend, dense, rows, 128, 128, epilogue);
-          (void)testProjection(backend, dense, rows, 384, 512, epilogue);
+          project(rows, 128, 128, epilogue, false);
+          project(rows, 384, 512, epilogue, false);
         }
       for (const DenseEpilogue epilogue : kEpilogues)
         for (const uint32_t rows : {1U, 5U, 63U, 64U, 65U, 130U, 257U}) {
-          (void)testProjection(backend, dense, rows, 128, 128, epilogue, true, 17, GGUF_FMT_Q80);
-          (void)testProjection(backend, dense, rows, 384, 1024, epilogue, true, 17, GGUF_FMT_Q80);
+          project(rows, 128, 128, epilogue, true);
+          project(rows, 384, 1024, epilogue, true);
         }
       // Muse Glimmer 1.5's Q4_1 projections.
       for (const DenseEpilogue epilogue : kEpilogues)
         for (const uint32_t rows : {1U, 31U, 64U, 1000U, 2049U}) {
-          (void)testProjection(backend, dense, rows, 1536, 1536, epilogue, true, 17, GGUF_FMT_Q41);
-          (void)testProjection(backend, dense, rows, 8960, 1536, epilogue, true, 17, GGUF_FMT_Q41);
+          splash::test::unlessUnvalidatable("q4_1 " + std::string(epilogueName(epilogue)) + " rows " + std::to_string(rows), [&] {
+            (void)testProjection(backend, dense, rows, 1536, 1536, epilogue, true, 17, GGUF_FMT_Q41);
+            (void)testProjection(backend, dense, rows, 8960, 1536, epilogue, true, 17, GGUF_FMT_Q41);
+          });
         }
       {
         const QuantizedWeights q4 = quantizedWeights(backend, GGUF_FMT_Q41, 128, 128);
@@ -485,12 +502,16 @@ int main(int argc, char **argv) {
                               "dense takes Q8_0, Q4_1 or MLX affine planes or bf16 rows of 128 inputs, not q40",
                               "planes of a format no dense instance is compiled for were accepted");
       }
-      testTiles(backend);
-      testColumnRuns(backend);
-      testOffsets(backend, dense);
-      testProjectionExtents(backend, dense);
+      if (backend.capabilities().appleGpuFamily >= 9)
+        testTiles(backend);
+      else
+        for (const DenseEpilogue epilogue : kEpilogues)
+          project(35, 256, 4096, epilogue, false);
+      splash::test::unlessUnvalidatable("column runs", [&] { testColumnRuns(backend); });
+      splash::test::unlessUnvalidatable("offsets", [&] { testOffsets(backend, dense); });
+      splash::test::unlessUnvalidatable("projection extents", [&] { testProjectionExtents(backend, dense); });
       testLayerNorm(backend);
-      std::cout << "dense_linear_metal_test: PASS\n";
+      std::cout << "dense_linear_metal_test: " << splash::test::passed() << "\n";
       return 0;
     } catch (const std::exception &error) {
       std::cerr << "dense_linear_metal_test: FAIL: " << error.what() << '\n';

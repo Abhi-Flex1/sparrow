@@ -1,5 +1,6 @@
 #include "model/GgufPreparation.hpp"
 
+#include "metal/GgufRepackPipelines.hpp"
 #include "Bfloat16.hpp"
 #include "Checked.hpp"
 #include "metal/abi/Gguf.h"
@@ -79,7 +80,7 @@ std::vector<float> tensorScales(const gguf::TensorRows &rows, uint64_t start, ui
                                 SourceRead read = SourceRead::Plain) {
   const gguf::TensorScale &scale = rows.scale;
   if (scale.value || !scale.rowsPerValue) return std::vector<float>(count, scale.value.value_or(1.0F));
-  const uint64_t perRow = scaleValues(scale), valueBytes = scale.bfloat16 ? 2 : 4,
+  const uint64_t perRow = scaleValues(scale), valueBytes = scale.valueBytes(),
                  first = start / scale.rowsPerValue, at = first * perRow * valueBytes;
   std::vector<uint8_t> bytes(((start + count - 1) / scale.rowsPerValue - first + 1) * perRow * valueBytes);
   if (at > scale.bytes || bytes.size() > scale.bytes - at)
@@ -99,7 +100,17 @@ std::vector<float> tensorScales(const gguf::TensorRows &rows, uint64_t start, ui
   return result;
 }
 
-// Bytes a native block takes from the codes and from the scales tensor (an affine one's biases as many again).
+// The bf16 nearest a finite F16 value (ties to even).
+uint16_t roundedBfloat16(uint16_t bits, const std::string &name) {
+  const float value = widenFloat16(bits);
+  if (!std::isfinite(value)) throw GgufError("non-finite F16 weight in " + name);
+  return roundBfloat16(value);
+}
+
+
+// The bytes of a native block of a quantized safetensors tensor's format
+// from its codes tensor and from its scales tensor; an affine tensor's
+// biases take as many as its scales.
 struct StoredBlock final {
   uint64_t codes = 0, scales = 0;
 };
@@ -120,12 +131,13 @@ void requireMxfp8Scales(std::span<const uint8_t> scales, const std::string &name
   if (largest > kMaxMxfp8Exponent) throw GgufError("non-finite MXFP8 coefficient of " + name);
 }
 
-// Rounds MLX's F16 scales or biases in place to the nearest bf16 (ties to even), the type native blocks hold.
-void roundToBfloat16(std::span<uint8_t> values) {
-  for (uint64_t at = 0; at < values.size(); at += 2) {
+// F16 values rounded in place to the nearest bf16s, ties to even: an MLX affine tensor's scales and biases, and F16
+// copies (RoundToBfloat16). A non-finite one, a corrupt checkpoint, is refused by name.
+void roundToBfloat16(std::span<uint8_t> values, const std::string &name) {
+  for (uint64_t at = 0; at + 2 <= values.size(); at += 2) {
     uint16_t bits;
     std::memcpy(&bits, values.data() + at, 2);
-    bits = roundBfloat16(widenFloat16(bits, true));
+    bits = roundedBfloat16(bits, name);
     std::memcpy(values.data() + at, &bits, 2);
   }
 }
@@ -150,8 +162,8 @@ void readSafetensorsRows(const gguf::TensorRows &rows, uint64_t start, uint64_t 
   if (id == GGUF_FMT_MXFP8) requireMxfp8Scales(scales, rows.name);
   if (affine) rows.safetensors.biases->read(at * 2, biases, read);
   if (float16) {
-    roundToBfloat16(scales);
-    roundToBfloat16(biases);
+    roundToBfloat16(scales, rows.name);
+    roundToBfloat16(biases, rows.name);
   }
   for (uint64_t b = 0; b < blocks; ++b) {
     uint8_t *out = to + b * block;
@@ -637,6 +649,10 @@ void addCopyTasks(uint8_t *image, const gguf::Copy &copy, std::vector<std::funct
       switch (copy.conversion) {
       case gguf::Conversion::NarrowToBfloat16:
         return narrowToBfloat16(staging.data(), values, rows.type, to, rows.name);
+      case gguf::Conversion::RoundToBfloat16:
+        roundToBfloat16(staging, rows.name);
+        std::memcpy(to, staging.data(), staging.size());
+        return;
       case gguf::Conversion::WidenToFloat32:
         return widenToFloat32(staging.data(), values, rows.type == ggml::kF16, to);
       case gguf::Conversion::CenteredNorm: return centeredNorm(staging.data(), values, rows.type, to);
@@ -726,6 +742,7 @@ void readPages(const FileRows &rows, uint64_t bytes, uint8_t *host) {
 
 void addRepackChunks(metal::MetalBackend &backend, const metal::MetalBuffer &image, const gguf::Repack &repack,
                      std::vector<GpuChunk> &chunks) {
+  const char *pipeline = metal::ggufRepackPipeline(backend.capabilities().gpuClass());
   const QuantFormat format = quant_planes(repack.planes());
   const uint64_t rowBytes = ggufRowBytes(format, repack.columns), run = repackRows(repack);
   const auto offsets = planeOffsets(repack);
@@ -775,7 +792,7 @@ void addRepackChunks(metal::MetalBackend &backend, const metal::MetalBuffer &ima
       }
     };
     // One thread per row and 32-column group; the kernel bounds the half threadgroup an odd tile count leaves.
-    chunks.push_back({stage, "gguf_repack", 0, stored ? stored->offset % kHostPageBytes : 0,
+    chunks.push_back({stage, pipeline, 0, stored ? stored->offset % kHostPageBytes : 0,
                       {{1, backend.view(image, at[0], extent)}}, 2, paramBytes(params), rows * (repack.columns / 32)});
   }
 }

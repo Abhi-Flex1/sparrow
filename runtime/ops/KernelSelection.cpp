@@ -4,6 +4,7 @@
 #include "metal/abi/Gguf.h"
 #include "metal/abi/QuantFormat.h"
 #include "metal/abi/Trellis.h"
+#include "ops/Apple7Selection.hpp"
 
 #include <algorithm>
 #include <array>
@@ -167,6 +168,11 @@ bool int8PrefillPaths(const KernelCalibration &calibration, Int8Activations int8
 uint32_t projectionClassRows(const KernelCalibration &calibration, uint32_t rows, bool trellis) noexcept {
   const auto whole = [&](uint32_t step) { return (rows + step - 1) / step * step; };
   if (rows <= GGUF_COLUMN_ROWS) return GGUF_COLUMN_ROWS;
+  // Apple7/8 run 33 to kDecodePassRows rows as 32 and the rest, then their prefill tile.
+  if (calibration.simdgroupMma && rows > kMaximumRegisterRows)
+    return rows > kMaximumDecodeTileRows      ? whole(2 * kMaximumDecodeTileRows)
+           : rows > apple7::kDecodePassRows ? kMaximumDecodeTileRows
+                                              : kMaximumRegisterRows + projectionClassRows(calibration, rows - kMaximumRegisterRows);
   if (calibration.matmulLanes == MatmulLanes::Quads) return whole(rows <= 8 ? 8 : rows <= 64 ? 16 : rows <= 128 ? 32 : 64);
   if (rows > kMaximumStagedRows) return whole(128);
   // Past the decode tiles an oQh projection computes whole halves of the prefill tile, not staged row groups.
@@ -192,14 +198,17 @@ bool decodeInt8TakesSplits(uint32_t k, uint32_t splits) noexcept {
 
 SegmentFormats segmentFormats(std::span<const Projection *const> projections) noexcept {
   SegmentFormats formats{.registerTiles = 0, .decodeInt8Takes = true, .prefillInt8Inputs = UINT32_MAX,
-                         .matrixInt8Takes = true, .int8Teams = true};
+                         .matrixInt8Takes = true, .int8Teams = true, .affine = true, .q4k = true, .q80 = true};
   uint32_t bits16 = 0, count = 0, quantized = 0;
   for (const Projection *p : projections) {
     if (!p) continue;
     uint64_t weights = 0, bytes = 0;
     for (const QuantizedSegment &s : p->blocks().segments) {
+      formats.q4k &= !s.isFloat() && s.kernelFormat() == GGUF_FMT_Q4K;
       if (s.isFloat()) continue;
       const uint32_t format = s.formatId;
+      formats.affine &= quant_affine_format(format);
+      formats.q80 &= s.kernelFormat() == GGUF_FMT_Q80;
       formats.lightDecode &= lightDecode(format);
       formats.registerTakes &= quant_register_tensor(format, s.inputSize);
       formats.registerTiles = std::max(formats.registerTiles, registerTiles(format));
@@ -268,6 +277,7 @@ static LinearConfig int8StepTile(const KernelCalibration &calibration, LinearWor
 
 LinearConfig selectProjection(const KernelCalibration &calibration, Int8Activations int8Activations, StepKind step,
                               LinearWorkload w, const UnitFormats &unit) noexcept {
+  if (calibration.simdgroupMma) return apple7::selectProjection(calibration, step, w, unit);
   if (int8AtAnyRows(calibration, int8Activations, w, unit.segments))
     return int8StepTile(calibration, w, unit.segments);
   if (int8Activations != Int8Activations::Off && runsDecodeInt8(calibration, step, w, unit))
@@ -292,6 +302,7 @@ LinearConfig trellisProjection(const KernelCalibration &calibration, LinearWorkl
 // For every format of the shape: the fewest bits a weight give the most splits.
 std::vector<LinearConfig> decodeConfigurations(const KernelCalibration &calibration, Int8Activations int8Activations,
                                                StepKind step, LinearWorkload w, const UnitFormats &unit) {
+  if (calibration.simdgroupMma) return apple7::decodeConfigurations(calibration, step, w, unit);
   const uint32_t cores = calibration.cores, n = w.matrix.outputSize, k = w.matrix.inputSize;
   UnitFormats named = unit;
   named.segments.registerTiles = kRegisterTableTiles;
@@ -496,9 +507,14 @@ MoeConfig selectMoe(const KernelCalibration &calibration, Int8Activations int8Ac
       config.downColumnTiles = kMoeDownColumnTiles;
     return config;
   }
-  config.expertTile = routes <= shape.experts ? MoeExpertTile::M8 : MoeExpertTile::M32;
+  const uint32_t smallTileRoutes =
+      step == StepKind::Prefill && shape.gateSoftcap ? calibration.moe.softcapPrefillSmallTileRoutes : 1;
+  config.expertTile = routes <= uint64_t{smallTileRoutes} * shape.experts ? MoeExpertTile::M8 : MoeExpertTile::M32;
+  // The MMA passes have no 16-row tiles, which oQh experts take, and no kernel that chains them.
+  config.ggufTile = calibration.simdgroupMma && !shape.trellisExperts ? MoeGgufTile::Mma : MoeGgufTile::Staged;
   // Beyond 32 rows on 8-row tiles separate passes are faster.
-  config.chainedPasses = step == StepKind::Decode && shape.gated() && rows <= kMaximumDecodeTileRows &&
+  config.chainedPasses = config.ggufTile == MoeGgufTile::Staged && step == StepKind::Decode && shape.gated() &&
+                         rows <= kMaximumDecodeTileRows &&
                          (config.expertTile == MoeExpertTile::M32 || rows <= uint32_t(MoeExpertTile::M32)) &&
                          shape.hiddenSize / GGUF_TILE_COLUMNS <= MOE_CHAINED_MAX_DOWN_COLUMNS;
   // Trellis passes gather every step, unchained, on tiles of whole 16-row fragments.

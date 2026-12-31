@@ -423,7 +423,7 @@ def verify(image, version, team, run):
             "CFBundleShortVersionString": package_app.short_version(version),
             "CFBundleVersion": package_app.build_number(),
             "SUFeedURL": package_app.APPCAST_URL,
-            "SUPublicEDKey": package_app.SPARKLE_PUBLIC_KEY,
+            "SUPublicEDKey": package_app.SPARKLE_PUBLIC_KEY or None,
         }
         found = {key: info.get(key) for key in expected}
         if found != expected:

@@ -20,9 +20,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / "desktop"
-DEFAULT_VERSION = "1.9.3-sparrow.1"
+DEFAULT_VERSION = "1.9.3-sparrow.2"
 BUNDLE_ID = "io.github.yantianlong.sparrow"
-UPSTREAM_VERSION = "1.9.3"
+UPSTREAM_VERSION = "1.9.3-m1"
 
 
 def run(cmd, env=None, cwd=None, quiet=False):

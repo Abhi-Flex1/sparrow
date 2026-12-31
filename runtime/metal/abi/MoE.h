@@ -11,6 +11,7 @@
 #include "metal/abi/Gguf.h"
 #include "metal/abi/ShortConvolution.h"
 #include "metal/abi/VerifyTree.h"
+#include "metal/abi/QuantFormat.h"
 
 // Router score floats per row, the block's experts first; more than 256 experts take the wide instances (_e512).
 #define SPLASH_MOE_EXPERT_SLOTS 256u
@@ -69,8 +70,49 @@ inline bool moe_column_tile(Tiles tiles, uint32_t t) {
   return tiles[t].rows <= GGUF_COLUMN_ROWS && (t == 0 || tiles[t - 1].expert != tiles[t].expert);
 }
 
-// lanes: a verified grouping's, which keeps routes of rows no lane holds out of every tile, their route row ~0u.
-// shared_apart: the down grids end before the shared slices' tiles, whose products the combine runs.
+// Whether Apple7/8's MMA expert passes (kernels/shared/moe_gguf_mma.metal) of `tile_rows`-row tiles run a projection
+// in `format` on the column tile of a moe_column_tile tile, rather than the 8-row MMA: every format in the 8-row
+// (decode) passes, Q2_0 in all. The MMA's padded step and stage barrier bound a tile of one or two rows: an expert layer
+// of one decode row took 0.37 ms instead of 0.59 in IQ3_XXS on a 14-core M1 Pro (gguf-moe-benchmark ungated) and 0.186
+// instead of 0.419 in NVFP4 on an M1 Max (inkling). The kernels and the MoE test's expected tile kinds ask this.
+constexpr inline bool moe_mma_column_format(uint32_t format, uint32_t tile_rows) {
+  return tile_rows == 8 || format == GGUF_FMT_Q20;
+}
+
+constexpr inline bool moe_mma_nvfp4_format(uint32_t format) {
+  return format == GGUF_FMT_NVFP4 || format == GGUF_FMT_NVFP464;
+}
+// Inkling-2-Mini's coda experts: Q5_K gate/up and Q8_0 down in unsloth's GGUF, MXFP8 in mlx-community's 4-bit.
+constexpr inline bool moe_mma_eight_bit_format(uint32_t format) {
+  return format == GGUF_FMT_Q5K || format == GGUF_FMT_Q80 || format == GGUF_FMT_MXFP8;
+}
+
+// Whether an Apple7/8 MMA gate/up pass of `tile_rows`-row tiles whose formats are all `format` runs its grid at
+// MOE_MMA_SPLIT times its column tiles (MoeGroupParams): the first of a tile's threadgroups runs its MMAs as before and
+// the others return, while a column tile's threadgroups take a part of its columns each, a lane's column over a part
+// of K beside the lanes that sum the other parts: MLX affine 4-bit, NVFP4 and IQ4_NL in the 8-row passes.
+// Inkling-2-Mini's gate/up tiles took 11.16 ms a 3-row decode cycle at 2 parts, 11.39 at 4 and 12.04 at 8 on an M1 Max; its down
+// pass took no gain from parts. Q4_K, IQ4_XS and Q6_K took 2-5% more in parts from four rows on an M1 Pro.
+#define MOE_MMA_SPLIT 2u
+constexpr inline bool moe_mma_split_format(uint32_t format, uint32_t tile_rows) {
+  return tile_rows == 8 && (format == GGUF_FMT_AF4G64 || moe_mma_nvfp4_format(format) || format == GGUF_FMT_IQ4NL ||
+                            moe_mma_eight_bit_format(format));
+}
+
+// The column tiles of the gate/up and down passes, whose grids the grouping
+// writes (MoeTileCount). A verified grouping (moe_group_routes_verified*) of a
+// decode step of `lanes` lanes routes only its lanes' rows, lane_rows[l] as
+// the draft selector laid them out on the device
+// (ops::DraftSelector::addVerifyRows), packed from row 0, which its lanes
+// verify: the routed routes of a row of no lane, past the last lane's rows,
+// stay out of every tile with the route row ~0u, which the combine skips, so
+// that its hidden state, which nothing reads, costs no expert's work, nor on
+// a streamed store an expert's load. The other groupings route every row.
+// Only a streamed grouping, of a step whose passes run around its load, reads
+// the MoE block's slot table (MoeTileCount) and copies it for the passes
+// beside the load.
+// A grouping for chained passes (ops::MoeConfig::chainedPasses) zeroes their
+// counters (MoeTileCount).
 struct MoeGroupParams {
   uint32_t rows;
   uint32_t top_k;

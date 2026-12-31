@@ -11,8 +11,16 @@ namespace splash::ops {
 
 class RoPE final {
 public:
-  // The target's tables have `targetPairs` pairs a row, scaled by rows.target_scale; without target rows its buffers
-  // may be empty.
+  [[nodiscard]] static const char *tablePipeline(uint32_t targetPairs, bool tree, bool precise);
+  [[nodiscard]] static constexpr const char *draftRangePipeline(bool precise) noexcept {
+    return precise ? "rope_build_draft_range_tables_precise" : "rope_build_draft_range_tables";
+  }
+  // The cosine and sine tables of the target's and the draft's rows at their
+  // positions; the target's scaled by rows.target_scale, of targetPairs pairs
+  // a row: those its attention rotates, as many as its inverse frequencies
+  // (SPLASH_TARGET_ROPE_PAIRS, or 64). Without target rows (a decode step's
+  // cycle start, whose target rows its selector lays out later:
+  // addTreeTables) the target's buffers may be empty.
   static void addTables(
       metal::CommandGraph &graph, metal::MetalBuffer targetPositions,
       metal::MetalBuffer draftPositions,
@@ -20,19 +28,20 @@ public:
       metal::MetalBuffer draftInverseFrequencies,
       metal::MetalBuffer targetCosine, metal::MetalBuffer targetSine,
       metal::MetalBuffer draftCosine, metal::MetalBuffer draftSine,
-      RopeTableParams rows, uint32_t maximumRows,
+      RopeTableParams rows, uint32_t maximumRows, bool precise,
       uint32_t targetPairs = SPLASH_TARGET_ROPE_PAIRS);
   // The target's tables of a step laid out on the device: each of lane l's rows at anchors[l] plus its depth.
   static void addTreeTables(metal::CommandGraph &graph, metal::MetalBuffer layout, metal::MetalBuffer tree,
                             std::span<const uint32_t> anchors, metal::MetalBuffer targetInverseFrequencies,
                             metal::MetalBuffer targetCosine, metal::MetalBuffer targetSine, const StepRows &step,
-                            float scale, uint32_t targetPairs = SPLASH_TARGET_ROPE_PAIRS);
-  // Of `rows` consecutive positions.
+                            float scale, bool precise, uint32_t targetPairs = SPLASH_TARGET_ROPE_PAIRS);
+  // The draft tables addTables writes, for `rows` rows of the consecutive
+  // positions from startPosition on.
   static void addDraftRangeTables(metal::CommandGraph &graph,
                                   metal::MetalBuffer draftInverseFrequencies,
                                   metal::MetalBuffer draftCosine,
                                   metal::MetalBuffer draftSine, uint32_t rows,
-                                  uint32_t startPosition, uint32_t maximumRows);
+                                  uint32_t startPosition, uint32_t maximumRows, bool precise);
 };
 
 } // namespace splash::ops

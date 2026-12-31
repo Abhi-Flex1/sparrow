@@ -56,6 +56,8 @@ static_assert(sizeof(DraftConvBatchParams) == 12,
 // compiled in, the split kernel returns wrong rows under full MTL_SHADER_VALIDATION.
 #define SPLASH_DRAFT_ATTENTION_TILE 128u
 #define SPLASH_DRAFT_ATTENTION_MOST_SPLITS (SPLASH_DRAFT_SLIDING_WINDOW / SPLASH_DRAFT_ATTENTION_TILE)
+// Apple7/8's: with shader validation 128 keys exceed their threadgroup memory.
+#define SPLASH_DRAFT_ATTENTION_TILE_K64 64u
 // The fp32 values a split leaves: each attention row's sums, then every row's maximum and weight.
 #define SPLASH_DRAFT_ATTENTION_PARTIAL_FLOATS (SPLASH_DRAFT_ATTENTION_ROWS * (SPLASH_DRAFT_HEAD_DIMENSION + 2u))
 struct DraftAttentionBatchParams {

@@ -77,7 +77,7 @@ StreamableWeights targetWeights(const Layout &layout, const Plan &plan, gguf::Pl
 } // namespace
 
 StreamableWeights streamableWeights(const std::filesystem::path &root, const ModelDescriptor &descriptor,
-                                    gguf::PlanOptions streams) {
+                                    gguf::PlanOptions streams, bool apple7Or8) {
   StreamableWeights result = std::visit(
       [&](const auto &layout) {
         const std::filesystem::path directory = root / "target";
@@ -97,6 +97,12 @@ StreamableWeights streamableWeights(const std::filesystem::path &root, const Mod
             streams, plan.layerImages);
       },
       descriptor.target);
+  if (apple7Or8) {
+    if (const auto *inkling = std::get_if<Inkling2LoopLayout>(&descriptor.target)) {
+      result.adapter.emplace(root, *inkling);
+      result.loadedBytes += result.adapter->bytes();
+    }
+  }
   result.draftBytes = draftImageBytes(root / "draft", descriptor.draft);
   result.loadedBytes += result.draftBytes;
   if (descriptor.loopAdapter)

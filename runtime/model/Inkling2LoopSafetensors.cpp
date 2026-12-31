@@ -179,7 +179,9 @@ std::vector<SectionSource> layerSources(const SafetensorsCheckpoint &checkpoint,
     for (size_t other = call.first; other < call.end; ++other)
       for (size_t projection = 0; projection < kGateProjections.size(); ++projection)
         if (const SourceTensor *tensor = checkpoint.find(gateTensor(other, projection));
-            tensor && (tensor->dtype == "BF16" || tensor->dtype == "F32")) {
+            tensor && tensor->dtype == "F16") {
+          float32 = true;
+        } else if (tensor && (tensor->dtype == "BF16" || tensor->dtype == "F32")) {
           const uint32_t stored = tensor->dtype == "BF16" ? ggml::kBF16 : ggml::kF32;
           (gguf::floatKernelType(stored, options, *tensor->file, tensor->offset, tensor->bytes / 4) == ggml::kBF16
                ? bfloat16

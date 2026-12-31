@@ -13,6 +13,9 @@
 #define SPLASH_DENSE_ATTENTION_LANE_ROWS 64u
 #define SPLASH_DENSE_ATTENTION_LANE_THREADS 128u
 #define SPLASH_DENSE_ATTENTION_LANE_KEYS 64u
+// The same of Apple7/8's simdgroup MMA kernel.
+#define SPLASH_DENSE_ATTENTION_MMA_ROWS 64u
+#define SPLASH_DENSE_ATTENTION_MMA_THREADS 256u
 
 // Queries and keys are zero-padded to a multiple of 16 dimensions, the K extent a matmul takes.
 inline constexpr uint32_t splash_dense_attention_padded(uint32_t dimensions) {

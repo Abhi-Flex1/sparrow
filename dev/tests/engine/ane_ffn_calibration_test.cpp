@@ -224,6 +224,19 @@ TEST(SlowerNowhere) {
           "a split that took chunks longer was taken");
 }
 
+TEST(Apple7MinimumRows) {
+  ChunkTimings timings{{{{128, 4.0}, {2048, 19.0}}},
+                       {{641, 768, 3.0}, {513, 640, 3.0}, {385, 512, 3.0},
+                        {257, 384, 3.0}, {129, 256, 3.0}, {128, 128, 3.0}}};
+  require(minimumRows(timings) == 128, "calibration skipped the 128-row function");
+  timings.functions.back().split = 5.0;
+  const auto least = minimumRows(timings);
+  require(least == 129, "calibration skipped chunks that the 256-row function holds");
+  const auto record = Calibration::parse(Calibration{8, *least, timings.gpu, 0, 15, 2.0, 19.0, 3.0}.text());
+  require(record && record->minimumRows == 129 && record->gpu[0].rows == 128 && record->twoStepUnits == 15,
+          "calibration lost the Apple7/8 row counts or two-step share");
+}
+
 // A calibration comes back from its line as it was; a line of another version, count or range is none.
 TEST(CalibrationText) {
   const Calibration made{8, 655, {{{512, 5.25}, {2048, 19.375}}}, 1, 15, 13.5, 19.5, 210.25};

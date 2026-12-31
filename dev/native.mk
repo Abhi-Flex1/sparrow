@@ -76,9 +76,11 @@ $(METAL_TEST_ENV) $T/expert-store $(LIB)
 $(METAL_TEST_ENV) $T/kv-block-cache $(LIB)
 $(METAL_TEST_ENV) $T/kv-history-stream $(LIB)
 $(METAL_TEST_ENV) $T/qwen4-kernels $(LIB)
+$T/qwen4-kernels $(LIB)
 $T/qwen4-kernels $(LIB) bitwise
 $(METAL_TEST_ENV) $T/inkling2-target $(LIB) dev/tests/fixtures/inkling2-target
 $T/inkling2-target $(LIB) dev/tests/fixtures/inkling2-target bitwise
+$T/inkling2-target $(LIB) --lora
 $(METAL_TEST_ENV) $T/muse-glimmer-target $(LIB) dev/tests/fixtures/muse-glimmer-target
 $T/muse-glimmer-target $(LIB) dev/tests/fixtures/muse-glimmer-target bitwise
 $(METAL_TEST_ENV) $T/nemochonk-target $(LIB) dev/tests/fixtures/nemochonk-target
@@ -110,6 +112,7 @@ $(METAL_TEST_ENV) $T/delta-product $(LIB)
 $(METAL_TEST_ENV) $T/state-codec-metal $T/production-and-test.metallib
 $(METAL_TEST_ENV) $T/dflash-batch-control $(LIB)
 $(METAL_TEST_ENV) $T/draft-attention $(LIB)
+$(METAL_TEST_ENV) $T/norm-table $(LIB)
 $(METAL_TEST_ENV) $T/gdn-decode $(LIB)
 $(METAL_TEST_ENV) $T/draft-selector $(LIB)
 $(METAL_TEST_ENV) $T/draft-selector-15 $(LIB)
@@ -134,7 +137,7 @@ define newline
 
 endef
 METAL_TEST_INPUTS := $(sort $(filter $(BUILD)/%,$(subst $(newline), ,$(METAL_TEST_RUNS)))) \
-	$(HOST_STEP_LIB) $T/host-step.metallib
+	$(HOST_STEP_LIB) $T/host-step.metallib $T/staged-experts.metallib
 # Benchmarks, tools and the tests of a real model, which no suite runs.
 TOOLS := model-runtime-oracle vision-encoder draft-attention-sweep draft-selector-sweep graph-encode-benchmark \
 	gguf-projection-benchmark gguf-moe-benchmark vision-tower-benchmark dense-linear-benchmark \
@@ -143,8 +146,8 @@ TOOLS := model-runtime-oracle vision-encoder draft-attention-sweep draft-selecto
 # What the lists build, by the configuration it records.
 TEST_CONFIG_TARGETS := $(sort $(addprefix $T/,$(CPU_TESTS) $(TOOLS)) $(filter-out %.metallib,$(METAL_TEST_INPUTS)))
 TEST_AIRS := $(patsubst dev/tests/engine/%.metal,$T/%.air,$(wildcard dev/tests/engine/*.metal))
-TEST_LIBS := $T/metal-backend.metallib $T/production-and-test.metallib
-TEST_KERNEL_CONFIG_TARGETS := $(TEST_AIRS) $(TEST_LIBS) $T/host-step.metallib
+TEST_LIBS := $T/metal-backend.metallib $T/production-and-test.metallib $T/staged-experts.metallib
+TEST_KERNEL_CONFIG_TARGETS := $(TEST_AIRS) $T/moe-gguf-mma-staged.air $(TEST_LIBS) $T/host-step.metallib
 
 # Each compiles its inputs as production's code and links them ahead of the engine library. Headers and the Metal library
 # it loads only have it built again; the build's identity is included first.
@@ -292,6 +295,7 @@ $T/delta-product: dev/tests/engine/delta_product_metal_test.mm $(LIB)
 $T/state-codec-metal: dev/tests/engine/state_codec_metal_test.mm $T/production-and-test.metallib
 $T/dflash-batch-control: dev/tests/engine/dflash_batch_control_metal_test.mm $(LIB)
 $T/draft-attention: dev/tests/engine/draft_attention_metal_test.mm $(LIB)
+$T/norm-table: dev/tests/engine/norm_table_metal_test.mm $(LIB)
 $T/gdn-decode: dev/tests/engine/gdn_decode_metal_test.mm $(LIB)
 $T/draft-selector $T/draft-selector-15: dev/tests/engine/draft_selector_metal_test.mm $(LIB)
 $T/draft-selector-15: ENGINE_TEST_CXXFLAGS += -DDRAFT_SELECTOR_POSITIONS=15
@@ -333,10 +337,16 @@ $T/write-test-clip: dev/tools/write_test_clip.mm
 $(TEST_AIRS): $T/%.air: dev/tests/engine/%.metal $(wildcard dev/tests/engine/*.h) $(KERNEL_HEADERS)
 	$(RUN_CONFIGURED) $(METAL) $(PROD_METALFLAGS) -c $< -o $@
 
+# The Apple7/8 expert kernels with the function constant that stages every tile, which the shipped ones do not declare.
+$T/moe-gguf-mma-staged.air: runtime/metal/kernels/shared/moe_gguf_mma.metal $(KERNEL_HEADERS)
+	$(RUN_CONFIGURED) $(METAL) $(PROD_METALFLAGS) -DSPLASH_MMA_STAGED_TILES -c $< -o $@
+
 # The backend tests' library, with the kernel that ends a backend's residency, and the other tests', production's
 # kernels beside theirs.
 $T/metal-backend.metallib: $T/metal_backend_test.air $(METAL_BUILD)/shared/residency.air
 $T/production-and-test.metallib: $(PRODUCTION_AIRS) $(TEST_AIRS)
+# Production's kernels with those staged experts, for the oracle's sibling check; it relinks when the library does.
+$T/staged-experts.metallib: $(filter-out %/moe_gguf_mma.air,$(PRODUCTION_AIRS)) $T/moe-gguf-mma-staged.air $(LIB)
 $(TEST_LIBS):
 	$(RUN_CONFIGURED) $(METALLIB) $(filter %.air,$^) -o $@
 # Beside them the host-step library, which unlike the engine's must build: the Metal suite checks its spin.
@@ -379,13 +389,13 @@ test-vision-real: preflight $(TARGET) $T/vision-encoder $(LIB)
 			done; \
 		else echo "vision parity: skipped, no reference for a text-only installation, an MLX affine tower or a quantized Qwen projector"; fi
 
-test-real: test-vision-real $T/model-runtime-oracle
+test-real: test-vision-real $T/model-runtime-oracle $T/staged-experts.metallib $T/host-step.metallib
 	$T/model-runtime-oracle $(LIB) "$(MODEL_ROOT)" --ane-ffn-share 0 $(ORACLE_ARGS)
 	$T/model-runtime-oracle $(LIB) "$(MODEL_ROOT)" --ane-ffn-share 0 --state-format bf16 \
 		--spill-buffers 2 $(ORACLE_ARGS)
 	$T/model-runtime-oracle $(LIB) "$(MODEL_ROOT)" --spill-tokens 32768 --spill-window 64 $(ORACLE_ARGS)
 	$T/model-runtime-oracle $(LIB) "$(MODEL_ROOT)" --ane-ffn-share 0 --lanes $(ORACLE_LANES) $(ORACLE_ARGS)
-	$T/model-runtime-oracle $(LIB) "$(MODEL_ROOT)" --ane-ffn-share 0 --lanes $(ORACLE_LANES) --siblings-only \
+	$T/model-runtime-oracle $T/staged-experts.metallib "$(MODEL_ROOT)" --ane-ffn-share 0 --lanes $(ORACLE_LANES) --siblings-only \
 		$(ORACLE_ARGS)
 
 .PHONY: benchmark-backend \

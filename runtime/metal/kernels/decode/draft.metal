@@ -1,5 +1,6 @@
 #include "metal/abi/KernelABI.h"
 #include "metal/kernels/common/draft_context_kv.h"
+#include "metal/kernels/common/draft_attention_sgf.h"
 #include "metal/kernels/common/draft_context_window.h"
 #include "metal/kernels/common/lane_table.h"
 #include "metal/kernels/common/rms_inverse.h"
@@ -265,9 +266,9 @@ inline void draft_attention_split_phase(
       uint row_start =
           query_position >= Window - 1 ? query_position - (Window - 1) : 0;
       uint hidden_prefix = row_start - common_start;
-      float local_scores[4];
+      float local_scores[N / 32];
       float tile_max = -INFINITY;
-      for (ushort i = 0; i < 4; ++i) {
+      for (ushort i = 0; i < N / 32; ++i) {
         uint column = lane + i * 32;
         uint key = slot + column;
         uint logical_key = key >= physical_start
@@ -284,7 +285,7 @@ inline void draft_attention_split_phase(
       bool empty = next_max == -INFINITY;
       float scale = empty ? 1.0f : fast::exp(row_max[matrix_row] - next_max);
       float tile_sum = 0.0f;
-      for (ushort i = 0; i < 4; ++i) {
+      for (ushort i = 0; i < N / 32; ++i) {
         local_scores[i] = empty ? 0.0f : fast::exp(local_scores[i] - next_max);
         tile_sum += local_scores[i];
       }
@@ -294,7 +295,7 @@ inline void draft_attention_split_phase(
         row_sum[matrix_row] = row_sum[matrix_row] * scale + tile_sum;
         row_max[matrix_row] = next_max;
       }
-      for (ushort i = 0; i < 4; ++i) {
+      for (ushort i = 0; i < N / 32; ++i) {
         uint column = lane + i * 32;
         score_storage[matrix_row * N + column] = local_scores[i];
       }
@@ -597,10 +598,63 @@ inline void draft_attention_split_body(
         thread_index, lane, simd_group, workspace);                            \
   }
 
+// Apple7/8's split, on simdgroup matrix operations: four simdgroups, blocks of eight rows (DraftAttentionTile::K64).
+template <uint QHeads, uint KVHeads, bool Causal>
+inline void draft_attention_sgf_split_body(
+    device bfloat *queries, device bfloat *keys, device bfloat *values,
+    device bfloat *query_keys, device bfloat *query_values,
+    constant DraftAttentionBatchParams &params, uint3 group,
+    uint lane, uint simd_group, threadgroup uint *query_stage) {
+  constexpr uint AttentionM = SPLASH_DRAFT_ATTENTION_ROWS;
+  constexpr ulong Rows = SPLASH_DRAFT_QUERY_ROWS;
+  constexpr ulong HeadDim = SPLASH_DRAFT_HEAD_DIMENSION;
+  constexpr ulong Attention = draft_attention_width(QHeads);
+  constexpr ulong Window = SPLASH_DRAFT_SLIDING_WINDOW;
+  constexpr ulong PartialFloats = SPLASH_DRAFT_ATTENTION_PARTIAL_FLOATS;
+  constexpr uint Groups = draft_query_groups(QHeads, Rows);
+  constexpr uint GroupsPerKvHead = Groups / KVHeads;
+  const uint batch = group.y;
+  const uint kv_head = group.x / GroupsPerKvHead;
+  device float *partials =
+      reinterpret_cast<device float *>(queries + params.lanes * Rows * Attention) +
+      ((batch * Groups + group.x) * params.splits + group.z) * PartialFloats;
+  draft_sgf::split_phase_sgf<Causal, SPLASH_DRAFT_ATTENTION_TILE_K64>(
+      queries + batch * Rows * Attention + group.x * AttentionM * HeadDim,
+      keys + kv_head * Window * HeadDim, values + kv_head * Window * HeadDim,
+      query_keys + batch * KVHeads * Rows * HeadDim + kv_head * Rows * HeadDim,
+      query_values + batch * KVHeads * HeadDim * Rows + kv_head * Rows * HeadDim,
+      partials, params.value_stride, params.cache_length[batch], group.z, params.splits,
+      query_stage, simd_group, lane);
+}
+
+#define SPLASH_DRAFT_ATTENTION_SGF_SPLIT(NAME, Q_HEADS, KV_HEADS, CAUSAL)      \
+  [[max_total_threads_per_threadgroup(128)]]                                   \
+  kernel void NAME(                                                            \
+      device bfloat *queries [[buffer(0)]],                                    \
+      device bfloat *query_keys [[buffer(1)]],                                 \
+      device bfloat *query_values [[buffer(2)]],                               \
+      constant DraftAttentionBatchParams &params [[buffer(3)]],                \
+      constant ulong *lanes [[buffer(4)]],                                     \
+      uint3 group [[threadgroup_position_in_grid]],                            \
+      uint lane [[thread_index_in_simdgroup]],                                 \
+      uint simd_group [[simdgroup_index_in_threadgroup]]) {                    \
+    const uint batch = group.y;                                                \
+    device bfloat *keys = splash_lane_buffer<bfloat>(lanes, batch, 2, 0);      \
+    device bfloat *values = splash_lane_buffer<bfloat>(lanes, batch, 2, 1);    \
+    threadgroup uint query_stage[4 * 32 * (SPLASH_DRAFT_HEAD_DIMENSION / 8)];  \
+    draft_attention_sgf_split_body<Q_HEADS, KV_HEADS, CAUSAL>(                 \
+        queries, keys, values, query_keys, query_values, params, group,        \
+        lane, simd_group, query_stage);                                        \
+  }
+
 #define SPLASH_DRAFT_ATTENTION_SPLIT_ROWS(name, q, kv, rows)                  \
   SPLASH_DRAFT_ATTENTION_SPLIT(name, q, kv, rows, false)                       \
   SPLASH_DRAFT_ATTENTION_SPLIT(name##_causal, q, kv, rows, true)
 #define SPLASH_DRAFT_ATTENTION_SPLIT_PAIR(q, kv, suffix, kv_suffix)           \
+  SPLASH_DRAFT_ATTENTION_SGF_SPLIT(draft_attention_bf16_split##suffix##_k64,   \
+                                   q, kv, false)                               \
+  SPLASH_DRAFT_ATTENTION_SGF_SPLIT(                                            \
+      draft_attention_bf16_split##suffix##_causal_k64, q, kv, true)            \
   SPLASH_DRAFT_ATTENTION_SPLIT_ROWS(draft_attention_bf16_split##suffix, q, kv, \
                                     SPLASH_DRAFT_QUERY_ROWS)                   \
   SPLASH_DRAFT_ATTENTION_SPLIT_ROWS(draft_attention_bf16_split##suffix##_r16,  \

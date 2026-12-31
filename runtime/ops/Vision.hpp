@@ -4,6 +4,7 @@
 #include "metal/MetalBackend.hpp"
 #include "ops/DenseAttention.hpp"
 #include "ops/DenseLinear.hpp"
+#include "ops/DenseAttention.hpp"
 #include "ops/Normalization.hpp"
 
 #include <cstdint>

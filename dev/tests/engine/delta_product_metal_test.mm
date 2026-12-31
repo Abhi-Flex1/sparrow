@@ -7,6 +7,7 @@
 #include "TestChecks.hpp"
 #include "metal/MetalBackend.hpp"
 #include "ops/DeltaProduct.hpp"
+#include "ops/KernelCalibration.hpp"
 
 #include <algorithm>
 #include <array>
@@ -360,10 +361,10 @@ Block chain(uint32_t token, uint32_t rows, uint32_t pending) {
   return block;
 }
 
-// Runs a step in every layer, from each lane's `before` to its `after`, and returns its hidden rows. With `table`, for
-// whole table tiles of rows, it also writes the projection's table, the one that the projection makes of them.
+// Runs a step in every layer, from each lane's `before` to its `after`, and returns its hidden rows. With a table
+// `input`, for whole table tiles of rows, it also writes the projection's table, the one that the projection makes of them.
 MetalBuffer decode(const Cells &cells, std::span<const Block> blocks, std::span<const Cell> before,
-                   std::span<const Cell> after, bool table = false) {
+                   std::span<const Cell> after, LinearInput input = LinearInput::Plain) {
   const Fixture &f = cells.f;
   const uint32_t width = f.shape.outputWidth(), lanes = static_cast<uint32_t>(blocks.size());
   std::vector<LaneRows> laneRows;
@@ -389,9 +390,9 @@ MetalBuffer decode(const Cells &cells, std::span<const Block> blocks, std::span<
   const MetalBuffer packed = sharedBuffer(f.backend, rows * stride), hidden = f.scratch(uint64_t{rows} * width * 2);
   for (uint32_t row = 0; row < rows; ++row)
     std::memcpy(data<uint8_t>(packed) + row * stride, f.row(tokens[row]), stride);
-  const LinearInput input = table ? LinearInput::Table16 : LinearInput::Plain;
+  const bool table = input != LinearInput::Plain;
   const auto scratch = [&] {
-    return LinearScratch{.input = f.scratch(tableBytes(width, rows)), .sums = f.scratch(uint64_t{rows} * width * 4)};
+    return LinearScratch{.input = f.scratch(tableBytes(width, rows, input)), .sums = f.scratch(uint64_t{rows} * width * 4)};
   };
   const LinearScratch got = scratch(), want = scratch();
   const DeltaProductDecodeBuffers buffers{packed, laneTable({sets[0], sets[1], sets[2], sets[3]}), pending,
@@ -488,7 +489,7 @@ void chains(const Fixture &f, GdnStateFormat format, Errors &errors) {
 
 // Lanes with trees of 1 to 16 rows in one step, then a chain after the path of each tree's last row: every row is bit
 // for bit what its path gives as a chain in a lane of its own.
-void trees(Fixture &f) {
+void trees(Fixture &f, LinearInput input) {
   const Cells cells(f, kWide);
   const uint32_t width = f.shape.outputWidth(), lanes = kRows;
   std::vector<Block> first, second;
@@ -506,7 +507,7 @@ void trees(Fixture &f) {
     middles.push_back(cells.empty());
     ends.push_back(cells.empty());
   }
-  const MetalBuffer rows = decode(cells, first, starts, middles, true),
+  const MetalBuffer rows = decode(cells, first, starts, middles, input),
                     after = decode(cells, second, middles, ends);
   uint64_t at = 0, atAfter = 0;
   for (uint32_t lane = 0; lane < lanes; ++lane) {
@@ -563,7 +564,7 @@ int main(int argc, char **argv) {
     MetalBackend backend(argv[1]);
     std::vector<MatmulLanes> paths{kAlus};
     // Apple9's kernels for accelerators compute nothing.
-    if (backend.capabilities().gpuClass() != splash::GpuClass::Apple9)
+    if (splash::ops::KernelCalibration::of(backend.capabilities()).matmulLanes == kAccelerators)
       paths.push_back(kAccelerators);
     for (const uint32_t heads : {4u, 24u}) {
       Fixture fixture(backend, heads);
@@ -579,7 +580,7 @@ int main(int argc, char **argv) {
       for (const GdnStateFormat format : {kWide, kNarrow}) chains(fixture, format, errors);
       std::cout << heads << " heads, decode: rows within " << errors.rows * 0x1p8 << " of 2^-8, states within "
                 << errors.states * 0x1p24 << " of 2^-24\n";
-      trees(fixture);
+      for (const LinearInput input : {LinearInput::Table16, LinearInput::Table16F}) trees(fixture, input);
       extents(fixture);
     }
     std::cout << "delta product passed\n";

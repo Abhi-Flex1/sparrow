@@ -57,10 +57,12 @@ namespace {
 
 TargetWeights loadTarget(metal::MetalBackend &backend, WeightImages &images, const std::filesystem::path &root,
                          const ModelDescriptor &descriptor, const ModelLoadOptions &options, uint64_t loanBytes = 0) {
+  const bool apple7Or8 = backend.capabilities().isApple7Or8();
   ExpertStoreOptions experts{.memoryBytes = options.expertMemoryBytes,
                              .lentBytes = options.expertLentBytes,
                              .floorShare = options.expertFloorShare,
                              .readers = options.readers,
+                             .floorChunkBytes = apple7Or8 ? kExpertElasticChunkBytes : 0,
                              .loanBytes = loanBytes,
                              .fileCache = options.expertFileCache,
                              .decodeBorrowBytes = options.expertDecodeBorrowBytes};
@@ -68,8 +70,9 @@ TargetWeights loadTarget(metal::MetalBackend &backend, WeightImages &images, con
   if (experts.lentBytes)
     experts.elasticChunkBytes = std::min(kExpertElasticChunkBytes, experts.lentBytes / 8);
   // Two row groups take longer from split planes. A step of many lanes holds about four rows of each, or its block.
+  // Apple7/8's kernels read whole planes.
   const uint32_t laneRows = options.verifyRows == VerifyRows::All ? ExecutionLimits::draftQueryRows : 4;
-  const bool splitHead = options.lanes * laneRows <= ops::kMatrixGroupRows;
+  const bool splitHead = !apple7Or8 && options.lanes * laneRows <= ops::kMatrixGroupRows;
   TargetWeights target = std::visit(
       [&](const auto &layout) -> TargetWeights {
         const std::filesystem::path directory = root / "target";
@@ -95,6 +98,8 @@ TargetWeights loadTarget(metal::MetalBackend &backend, WeightImages &images, con
         throw std::invalid_argument("unknown target source");
       },
       descriptor.target);
+  if (auto *inkling = std::get_if<Inkling2LoopWeights>(&target); inkling && apple7Or8)
+    (options.adapter ? *options.adapter : Inkling2LoopAdapter(root, inkling->layout)).load(backend, images, *inkling);
   if (descriptor.lora)
     std::visit([&](auto &weights) { attachLoraAdapter(backend, weights, root / "lora", *descriptor.lora); }, target);
   return target;

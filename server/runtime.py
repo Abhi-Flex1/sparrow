@@ -597,6 +597,19 @@ class MultiplexedRuntime:
         self.on_engine_failure: FailureListener | None = None
         # Called for the first engine only, on the reader thread. It must not block.
         self.on_warming: Callable[[wire.WarmingEvent], None] | None = None
+        # Called with the failure of an engine that reached Ready and the
+        # first engine's ReadyEvent, under the state lock and before any
+        # restart can begin; returns what gives the command of every next
+        # engine as it launches, or None to keep the current one. It must not
+        # block or re-enter the runtime.
+        self.command_after_failure: (
+            Callable[
+                [EngineRuntimeError, wire.ReadyEvent | None],
+                Callable[[], Sequence[str]] | None,
+            ]
+            | None
+        ) = None
+        self._replaced_command: Callable[[], Sequence[str]] | None = None
 
         if eager_start:
             self._ensure_process()
@@ -604,6 +617,9 @@ class MultiplexedRuntime:
     def _launch_command(self) -> tuple[str, ...] | None:
         with self._state_lock:
             first = self._first_ready
+            replaced = self._replaced_command
+        if replaced is not None:
+            return tuple(replaced())
         if self._command is None or first is None or self._relaunch_command is None:
             return self._command
         return tuple(self._relaunch_command(first))
@@ -1620,6 +1636,17 @@ class MultiplexedRuntime:
         if finish:
             finish()
 
+    def _replace_command_after(self, failure: EngineRuntimeError) -> None:
+        policy = self.command_after_failure
+        if policy is None:
+            return
+        try:
+            command = policy(failure, self._first_ready)
+        except Exception:
+            return
+        if command:
+            self._replaced_command = command
+
     def _begin_generation_failure(
         self, generation: int, error: EngineRuntimeError
     ) -> Callable[[], None] | None:
@@ -1637,6 +1664,8 @@ class MultiplexedRuntime:
             )
             self._ready_message = None
             self._ready_at = None
+            if served_seconds is not None and self._command is not None:
+                self._replace_command_after(failure)
             attempt = self._startup_attempt
             process = self._process
             relay = self._stderr_relay

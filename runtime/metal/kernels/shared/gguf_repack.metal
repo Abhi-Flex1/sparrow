@@ -299,7 +299,10 @@ static inline void gguf_repack_group(device const uchar *row, uint layout, uint 
       gguf_copy_d(blk, j, meta);
       break;
     case GGUF_FMT_IQ3S:
-    default: {  // IQ3_S: grid entry t covers elements 4t..4t+3 (qs[t], ninth bit t of qh); sign bit e negates element e
+#ifndef GGUF_REPACK_APPLE7_8
+    default:
+#endif
+    {  // IQ3_S: grid entry t covers elements 4t..4t+3 (qs[t], ninth bit t of qh); sign bit e negates element e
       const uint2 q = gguf_words_at(blk + 2 + 8 * j);
       const uint4 chunk(0, 1, 2, 3), signs = uint4(gguf_word_at(blk + 74 + 4 * j)) >> (4 * chunk) & 0x000F000Fu,
                   high = uint4(blk[66 + j]) >> chunk & 0x11, sign = ((signs | signs >> 12) & 0xFF) << (8 * chunk),

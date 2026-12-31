@@ -62,7 +62,14 @@ struct Model final {
 // Fits u to `split`, a layer timed at `share`, where the GPU's part takes the longer there.
 [[nodiscard]] Model refit(Model model, double share, double split);
 
-// The ANE's channel units at which T is least; none if the model predicts no gain worth the split.
+// Whether a predicted split saves enough time against the GPU alone.
+[[nodiscard]] bool gainsEnough(double split, double gpuAlone) noexcept;
+
+// The ANE's channel units, of the `units` the intermediate channels hold, at
+// which chunks split, at most `maxAneUnits` of them: those at which T, or T a
+// unit either way, is least at its longest (AneFfnCalibration.cpp); none if
+// `model` predicts no gain worth the split there on `gpuAlone` milliseconds
+// of the GPU alone.
 [[nodiscard]] std::optional<uint32_t> choose(const Model &model, double gpuAlone, uint32_t units,
                                              uint32_t maxAneUnits);
 

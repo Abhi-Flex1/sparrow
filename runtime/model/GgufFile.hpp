@@ -1,6 +1,10 @@
 #pragma once
 
-// Header parser for llama.cpp GGUF files (version 3); tensor data is never read here.
+#include "AppleSevenEight.hpp"
+
+// Header parser for llama.cpp GGUF files (version 3): metadata scalars,
+// strings and small numeric arrays, the tensor table and where the tensor
+// data starts. Tensor data is never read here.
 
 #include "model/WeightSource.hpp"
 
@@ -85,7 +89,16 @@ struct GgufMetadata {
   std::map<std::string, uint64_t, std::less<>> unsigneds;
   std::map<std::string, double, std::less<>> floats;
   std::map<std::string, std::string, std::less<>> strings;
+  // Every key of the first file by its GGUF value type, whether or not a map
+  // above keeps its value (an array's is not): a key is told present though
+  // its value is not kept, and of another type than a check expects rather
+  // than missing.
+  std::map<std::string, uint32_t, std::less<>> types;
 
+  [[nodiscard]] bool contains(std::string_view key) const { return types.contains(key); }
+  // The value of a key of a GGUF integer type (no bool, float, string or
+  // array) that is not negative; none for any other key.
+  [[nodiscard]] std::optional<uint64_t> integerValue(std::string_view key) const;
   [[nodiscard]] std::optional<uint64_t> unsignedValue(std::string_view key) const;
   [[nodiscard]] std::optional<double> floatValue(std::string_view key) const;
   [[nodiscard]] std::optional<std::string> stringValue(std::string_view key) const;
@@ -94,10 +107,16 @@ struct GgufMetadata {
 
 class GgufFile final {
 public:
-  explicit GgufFile(WeightSource &source);
-  // `sources` are one file or every part of a split GGUF in split order. Of headers alone, the start of the tensor data
-  // is not set.
-  explicit GgufFile(std::span<WeightSource *const> sources, SourceContents contents = SourceContents::Files);
+  // Parses the header of source and sets where its tensor data starts.
+  explicit GgufFile(WeightSource &source, bool mergedMetadata = metal::hostUsesApple7Or8());
+  // The files of a GGUF: its one file, or every part of a split one
+  // (GGUF's split format) in split order. The first file's metadata,
+  // whose split.* keys must describe these files (a part read alone is
+  // refused), and every file's tensors, each tagged with its file. Of
+  // headers alone, where its tensor data starts is not set.
+  explicit GgufFile(std::span<WeightSource *const> sources, SourceContents contents = SourceContents::Files,
+                    bool mergedMetadata = metal::hostUsesApple7Or8());
+  [[nodiscard]] bool allowsMergedMetadata() const noexcept { return mergedMetadata_; }
 
   [[nodiscard]] const WeightSource &source() const noexcept { return *sources_.front(); }
   [[nodiscard]] const WeightSource &source(uint32_t file) const { return *sources_.at(file); }
@@ -112,6 +131,7 @@ public:
 private:
   void parse(WeightSource &source, uint32_t file, SourceContents contents);
   std::vector<WeightSource *> sources_;
+  bool mergedMetadata_;
   GgufMetadata metadata_;
   std::map<std::string, std::vector<double>, std::less<>> arrays_;
   // The string arrays of the rotation keys.
@@ -126,7 +146,8 @@ private:
 // The header reads the files in place, so this neither copies nor moves.
 class OpenGguf final {
 public:
-  explicit OpenGguf(const std::vector<std::filesystem::path> &paths, SourceContents contents = SourceContents::Files);
+  explicit OpenGguf(const std::vector<std::filesystem::path> &paths, SourceContents contents = SourceContents::Files,
+                    bool mergedMetadata = metal::hostUsesApple7Or8());
   OpenGguf(const OpenGguf &) = delete;
   OpenGguf &operator=(const OpenGguf &) = delete;
 

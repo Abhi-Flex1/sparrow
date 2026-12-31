@@ -141,6 +141,8 @@ public:
   void wait(SharedEvent event, uint64_t value) {
     step(std::move(event), value, EventStep::Kind::Wait);
   }
+  // Ends the Metal command buffer here; the next one runs after it on the same queue.
+  void split() { step({}, 0, EventStep::Kind::Break); }
   // Keeps the work after it from the GPU until CommandTicket::proceed().
   void hold(std::function<void(const HostStepTiming &)> timed = {}) {
     joinHost();

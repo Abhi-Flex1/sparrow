@@ -70,8 +70,22 @@ private:
   // Normalized q, k and v inputs; k and v are q's rows where the three are one row.
   [[nodiscard]] std::array<metal::MetalBuffer, 3> addMixerInputs(PrefillStep &step, uint32_t application,
                                                                 metal::MetalBuffer input) const;
+  // The application's attention of its normalized inputs into
+  // buffers.attentionOutput, its output projection's rows. `Adapted` adds the
+  // LoRA deltas of its layer's q, k, v and output projections; the stock
+  // instantiation has none of that code. The constructor picks one for every
+  // application (attention_).
+  template <bool Adapted>
   void addAttention(PrefillStep &step, uint32_t application, const std::array<metal::MetalBuffer, 3> &inputs) const;
-  // `message` 0 to 3 is q, k, v, FFN; reads the fp32 mix rows of query `input`.
+  // One projection's LoRA delta, added to `output`'s columns [column, column + to)
+  // of rows `stride` wide from `input`'s rows of `from` values, through the
+  // step's low-rank scratch; nothing where the layer has no adapter for it.
+  void addAdapter(const PrefillStep &step, const std::optional<Inkling2LoopLora> &adapter,
+                  const metal::MetalBuffer &input, const metal::MetalBuffer &output, uint32_t from, uint32_t to,
+                  uint32_t stride, uint32_t column = 0) const;
+  // One of an application's message gates: `message` (0 to 3: q, k, v, FFN)
+  // of its fp32 mix rows, query `input`'s, by its message, into `output`
+  // through `norm`.
   struct Gate final {
     uint32_t message = 0;
     uint32_t input = 0;
@@ -94,6 +108,9 @@ private:
   Inkling2LoopSteps steps_;
   // Key and value projections side by side, for decode steps where one row feeds both.
   std::vector<std::optional<ops::Projection>> keyValues_;
+  // The attention every application runs, chosen once by whether the weights
+  // carry an adapter (Inkling2LoopWeights::loraRank).
+  void (Inkling2LoopTarget::*attention_)(PrefillStep &, uint32_t, const std::array<metal::MetalBuffer, 3> &) const;
 };
 
 } // namespace splash::model

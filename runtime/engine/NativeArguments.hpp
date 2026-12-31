@@ -26,12 +26,15 @@ struct NativeArguments final {
   // Zero for auto.
   uint32_t maxContext = 0;
   SchedulerConfig scheduling;
+  // Apple7/8's prefill bounds (EngineConfig); 0 contended rows for the GPU family's default.
+  double prefillCommandMilliseconds = kDefaultPrefillCommandMilliseconds;
+  bool prefillBoundPerBuffer = EngineConfig{}.prefillBoundPerBuffer;
+  uint32_t contendedPrefillRows = 0;
   uint32_t gpuSharePercent = 100;
   bool preventIdleSleep = true;
 };
 
-// Also inspects the model root. Throws UsageError or ModelRootError.
-[[nodiscard]] NativeArguments parseNativeArguments(int argc,
-                                                   const char *const *argv);
+// Also inspects the model root. Throws UsageError or ModelRootError. Only `apple7Or8` takes the options of that family.
+[[nodiscard]] NativeArguments parseNativeArguments(int argc, const char *const *argv, bool apple7Or8);
 
 } // namespace splash::engine

@@ -98,6 +98,23 @@ struct AttentionWorkspace final {
 inline constexpr uint32_t kAttentionSequenceSplits = 2 * kv::kAttentionMaximumSplits;
 static_assert(kAttentionSequenceSplits == SPLASH_ATTENTION_DISPATCH_SPLITS, "a dispatch lists any one sequence's splits");
 
+// The GPU finishes a dispatch before it serves the display, and macOS aborts a command that keeps the display waiting.
+// So a prompt chunk's attention on Apple7/8 runs in pieces of about this many row-history pairs: a whole 2048-row chunk
+// took 490 ms on an M2 Pro after 32K tokens, 64-row pieces 65 ms at 82K.
+inline constexpr uint64_t kApple7PrefillAttentionPieceWork = uint64_t{1} << 23;
+// The tiles of each piece of a sequence whose rows attend `history` tokens before them; all of them for no `work`.
+[[nodiscard]] constexpr uint32_t prefillAttentionPieceTiles(uint32_t history, uint32_t rows, uint64_t work) noexcept {
+  const uint32_t tiles = kv::attentionTiles(rows);
+  if (!work) return tiles;
+  uint32_t piece = kv::kChunkedPrefillMaximumRows;
+  while (piece > kv::kAttentionTileRows && uint64_t{piece} * (uint64_t{history} + piece) > work) piece /= 2;
+  return std::min(tiles, piece / kv::kAttentionTileRows);
+}
+
+// Mpp: upstream's tile on matmul2d. Register: Apple7/8's on fp32 8x8 matrix operations, a simdgroup per eight fused
+// rows, over exact INT8, BF16 or Q4 pages.
+enum class AttentionTile : uint8_t { Mpp, Register };
+
 // Only the variants of kCompiledAttention exist.
 struct AttentionVariant final {
   bool rotated = true;
@@ -164,6 +181,8 @@ public:
     // A chunk of one split may read its history in several passes; its parts keep their state between them.
     uint32_t passes = 1;
     uint32_t listRows = kv::kAttentionListRows;
+    // On Apple7/8 its tiles run in pieces of this many, each a split and a reduce of its own; 0 for all at once.
+    uint32_t pieceTiles = 0;
     [[nodiscard]] uint32_t tiles() const noexcept { return kv::attentionTiles(rows); }
     [[nodiscard]] uint32_t lists() const noexcept { return kv::attentionLists(rows, listRows); }
   };
@@ -174,6 +193,8 @@ public:
     // `splits`: the most of any sequence's tiles. `slots`: this dispatch's share of the workspace.
     uint32_t splits = 0;
     uint32_t slots = 0;
+    // The pieces of its one sequence, which run in turn on its slots.
+    uint32_t pieces = 1;
 
     void add(const Dispatch &share) noexcept {
       sequences += share.sequences;
@@ -211,6 +232,8 @@ public:
     return pairs(dispatch) ? pairReducePipeline_ : reducePipeline_;
   }
   [[nodiscard]] metal::DispatchSize splitGroups(const Dispatch &dispatch) const noexcept;
+  // Of a split in tiles.
+  [[nodiscard]] metal::DispatchSize splitThreads() const noexcept;
   [[nodiscard]] metal::DispatchSize reduceGroups(const Dispatch &dispatch) const noexcept;
   [[nodiscard]] uint32_t partRows(const Sequence &sequence) const noexcept;
   [[nodiscard]] uint32_t chunkParts(const Sequence &sequence) const noexcept;
@@ -248,6 +271,7 @@ private:
   // A dense decode step's lanes run in a chunk's parts, not in tiles.
   bool laneParts_ = false;
   bool lastRows_ = false;
+  bool registerTile_ = false;
 };
 
 // `rows` is the sequence's bound; `list` its first list.
@@ -265,7 +289,8 @@ public:
   [[nodiscard]] static AttentionPlan plan(std::span<const kv::ChunkedPrefillParams> sequences, uint32_t queryHeads,
                                           kv::Layout layout, const AttentionCalibration &calibration,
                                           Int8Activations int8Activations, AttentionWorkspace capacity, StepKind step,
-                                          AttentionVariant variant = {});
+                                          AttentionVariant variant = {}, AttentionTile tile = AttentionTile::Mpp,
+                                          uint64_t pieceWork = 0);
   // Same kernels and splits as `plan`, so that each last tile or part computes the same as there.
   [[nodiscard]] static AttentionPlan lastTiles(const AttentionPlan &plan);
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AppleSevenEight.hpp"
 #include "metal/MetalBackend.hpp"
 #include "model/GgufImage.hpp"
 #include "model/WeightImages.hpp"
@@ -50,11 +51,12 @@ class MixedQ4K final : public WeightStoreError {
 public:
   using WeightStoreError::WeightStoreError;
 };
-// `options` with these readers; a start's sizing and its load must plan with the same ones.
+// `options` with these readers; a start's sizing and its load must plan with the same ones. Apple7/8's own tiles take
+// Q4_K as stored, so nothing plans the uniform planes there.
 [[nodiscard]] inline gguf::PlanOptions readingValues(gguf::PlanOptions options) {
   options.exactlyMxfp8 = exactlyMxfp8;
   options.exactlyBfloat16 = exactlyBfloat16;
-  options.seemUniformQ4K = seemUniformQ4K;
+  if (!metal::hostUsesApple7Or8()) options.seemUniformQ4K = seemUniformQ4K;
   return options;
 }
 

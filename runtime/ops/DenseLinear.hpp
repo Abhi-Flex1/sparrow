@@ -34,7 +34,7 @@ public:
   explicit DenseLinear(const DeviceCapabilities &device) noexcept;
 
   // The kernel a projection runs; `format` is a GGUF_FMT_* of quantized weights, or kFloat32 for bf16 ones.
-  [[nodiscard]] std::string kernel(uint32_t rows, uint32_t outputSize, DenseEpilogue epilogue,
+  [[nodiscard]] std::string kernel(uint32_t rows, uint32_t outputSize, uint32_t inputSize, DenseEpilogue epilogue,
                                    uint32_t format = QuantizedSegment::kFloat32) const;
 
   // The rows of input a projection of `rows` rows reads: whole row tiles.

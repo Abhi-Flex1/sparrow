@@ -17,7 +17,7 @@ struct AneFfnSetting final {
   // The ANE takes the channel units nearest `share`, over chunks of `minimumRows` rows or more.
   struct Given final {
     double share = 0.0;
-    uint32_t minimumRows = ops::AneFfn::kMinimumRows;
+    std::optional<uint32_t> minimumRows{};
   };
   bool enabled = true;
   std::optional<Given> given;
@@ -41,6 +41,9 @@ struct AneFfnModel final {
   // Why this Mac cannot run the split; none when it can.
   std::function<std::optional<std::string>()> unavailable;
   uint32_t units = 0, layers = 0;
+  bool simdgroupMma = false;
+  // The split's Metal memory with the ANE taking at most `aneUnits` of them
+  // in either kind of command.
   std::function<uint64_t(uint32_t aneUnits)> plannedBytes;
   std::function<ops::ane_ffn::Timings(uint32_t most)> time;
   // The full chunk's milliseconds a layer on the GPU alone, as time() has it.

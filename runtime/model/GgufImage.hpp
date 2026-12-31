@@ -78,10 +78,13 @@ struct TensorScale {
   float divisor = 1.0F;
   uint64_t blocks = 0;
   std::optional<float> value{};
+  bool float16 = false;
 
-  // `bits` are an F32's, or a BF16's in the low 16.
+  // The bytes of a stored value.
+  [[nodiscard]] uint64_t valueBytes() const noexcept { return bfloat16 || float16 ? 2 : 4; }
+  // The g of a stored value's bits: an F32's, or a BF16's or F16's in the low 16.
   [[nodiscard]] float g(uint32_t bits) const noexcept {
-    const float quotient = (bfloat16 ? widenBfloat16(uint16_t(bits)) : std::bit_cast<float>(bits)) / divisor;
+    const float quotient = (valueBytes() == 2 ? widenFloat16(uint16_t(bits), float16) : std::bit_cast<float>(bits)) / divisor;
     return reciprocal ? 1.0F / quotient : quotient;
   }
 };
@@ -120,6 +123,7 @@ struct Fill {
 enum class Conversion : uint8_t {
   None,
   NarrowToBfloat16,
+  RoundToBfloat16,
   WidenToFloat32,
   Decay,
   DequantizeToFloat32,
@@ -318,6 +322,9 @@ class MetadataCheck final {
 public:
   MetadataCheck(const GgufFile &file, std::string_view architecture);
   void expect(std::string_view key, uint64_t value);
+  // As expect, where the GGUF states the key at all: a key some converters
+  // omit, held to the value wherever it is written, of any type.
+  void expectIfPresent(std::string_view key, uint64_t value);
   void expectFloat(std::string_view key, double value);
   void expectArray(std::string_view key, const std::function<bool(std::span<const double>)> &matches);
   void mismatch(const std::string &text);

@@ -450,8 +450,9 @@ public:
     result.origin = RowOrigin::ScaledFloat8;
     result.fileRowBytes = columns;
     if (checkpoint_.find(scale)) {
-      const SourceTensor &g = scalar(scale, {"F32", "BF16"});
+      const SourceTensor &g = scalar(scale, {"F32", "BF16", "F16"});
       result.scale = {g.file, g.offset, g.bytes, rows, g.dtype == "BF16", false};
+      result.scale.float16 = g.dtype == "F16";
     }
     return result;
   }
@@ -459,7 +460,7 @@ public:
   // Reads a tensor's single scale now, so that a streamed row needs no second read for it.
   void holdScale(TensorRows &rows) const {
     gguf::TensorScale &scale = rows.scale;
-    const uint64_t valueBytes = scale.bfloat16 ? 2 : 4;
+    const uint64_t valueBytes = scale.valueBytes();
     if (!scale.rowsPerValue || scale.bytes != valueBytes || !checkpoint_.holdsValues()) return;
     uint32_t bits = 0;
     scale.file->readData(scale.offset, {reinterpret_cast<uint8_t *>(&bits), valueBytes});
@@ -470,7 +471,7 @@ public:
   // The gather reads the rows as stored, so a scale stated for them must be 1. Headers alone cannot show it.
   void unitScale(const std::string &name) const {
     if (!checkpoint_.find(name)) return;
-    const SourceTensor &tensor = scalar(name, {"F32", "BF16"});
+    const SourceTensor &tensor = scalar(name, {"F32", "BF16", "F16"});
     if (!checkpoint_.holdsValues()) return;
     float scale = 0.0F;
     if (tensor.dtype == "F32") {
@@ -478,7 +479,7 @@ public:
     } else {
       uint16_t value = 0;
       tensor.read(0, {reinterpret_cast<uint8_t *>(&value), sizeof(value)});
-      scale = widenBfloat16(value);
+      scale = widenFloat16(value, tensor.dtype == "F16");
     }
     if (scale != 1.0F)
       throw WeightStoreError(name + " scales the table by " + std::to_string(scale) +
@@ -601,7 +602,7 @@ private:
     const uint64_t partColumns = part.imageRowBytes() / valueBytes(part);
     if (source.transposed ? part.rows != columns || partColumns != rows : part.rows != rows || partColumns != columns)
       throw WeightStoreError("source tensor type or shape does not match: " + source.name);
-    if (!source.transposed && !(source.widened && part.type == ggml::kBF16))
+    if (!source.transposed && !(source.widened && part.type != ggml::kF32))
       return floatKernelRows(checkpoint_.require(source.name), part, rows, columns, source.name, !source.widened);
     image_.descriptor(ggml::kF32, rows, columns, {}, {rows * columns * 4, 0, 0}, source.name);
     image_.copy(part, source.transposed ? Conversion::TransposeToFloat32 : Conversion::WidenToFloat32);
@@ -693,17 +694,18 @@ private:
     image_.expertScales(experts, scales);
   }
 
-  static uint64_t valueBytes(const TensorRows &rows) { return rows.type == ggml::kBF16 ? 2 : 4; }
+  // The bytes of each value of F32, BF16 or F16 rows.
+  static uint64_t valueBytes(const TensorRows &rows) { return rows.type == ggml::kF32 ? 4 : 2; }
 
   // The source's rows of an F32 or BF16 tensor, taken as rows of its last dimension that is not 1.
   TensorRows floatSourceRows(const SectionSource &source) const {
     const SourceTensor &tensor = checkpoint_.require(source.name);
-    const uint32_t type = tensor.dtype == "BF16" ? ggml::kBF16 : ggml::kF32;
+    const uint32_t type = floatType(tensor);
     const auto last = std::find_if(tensor.shape.rbegin(), tensor.shape.rend(), [](uint64_t size) { return size != 1; });
     const uint64_t columns = tensor.shape.empty() ? 0 : last == tensor.shape.rend() ? 1 : *last,
-                   rowBytes = columns * (type == ggml::kBF16 ? 2 : 4), all = rowBytes ? tensor.bytes / rowBytes : 0;
+                   rowBytes = columns * (type == ggml::kF32 ? 4 : 2), all = rowBytes ? tensor.bytes / rowBytes : 0;
     const uint64_t rows = source.rows ? source.rows : all - std::min(all, source.first);
-    if ((tensor.dtype != "BF16" && tensor.dtype != "F32") || !rows || source.first + rows > all ||
+    if ((tensor.dtype != "BF16" && tensor.dtype != "F16" && tensor.dtype != "F32") || !rows || source.first + rows > all ||
         !source.windows || source.window >= source.windows || columns % source.windows)
       throw WeightStoreError("source tensor type or shape does not match: " + source.name);
     TensorRows result = this->rows(source.name, tensor, type, rows, rowBytes);
@@ -777,6 +779,7 @@ private:
     const uint32_t type = floatType(tensor);
     image_.copy(rows(name, tensor, type, 1, tensor.bytes),
                 type == ggml::kBF16                                               ? conversion
+                : conversion == Conversion::None && type == ggml::kF16            ? Conversion::RoundToBfloat16
                 : conversion == Conversion::None                                  ? Conversion::NarrowToBfloat16
                 : type == ggml::kF32 && conversion == Conversion::WidenToFloat32 ? Conversion::None
                                                                                   : conversion,
@@ -787,7 +790,7 @@ private:
   void bfloat16Values(const std::string &name, std::vector<uint64_t> shape) {
     const SourceTensor &tensor = require(name, {"BF16", "F16"}, std::move(shape));
     if (tensor.dtype == "BF16") return image_.copy(rows(name, tensor, ggml::kBF16, 1, tensor.bytes));
-    image_.copy(rows(name, tensor, ggml::kF16, 1, tensor.bytes), Conversion::NarrowToBfloat16);
+    image_.copy(rows(name, tensor, ggml::kF16, 1, tensor.bytes), Conversion::RoundToBfloat16);
   }
 
   static uint32_t floatType(const SourceTensor &tensor) {
@@ -902,9 +905,10 @@ private:
       rowsPerValue = kFp8ScaleBlock;
       rowBlocks = blocks;
     }
-    if ((tensor.dtype != "F32" && tensor.dtype != "BF16") || !rowsPerValue)
+    if ((tensor.dtype != "F32" && tensor.dtype != "BF16" && tensor.dtype != "F16") || !rowsPerValue)
       throw WeightStoreError("source tensor type or shape does not match: " + name);
-    return {tensor.file, tensor.offset, tensor.bytes, rowsPerValue, tensor.dtype == "BF16", false, 1.0F, rowBlocks};
+    return {tensor.file, tensor.offset, tensor.bytes, rowsPerValue, tensor.dtype == "BF16", false, 1.0F, rowBlocks, {},
+            tensor.dtype == "F16"};
   }
 
   // As compressed-tensors, GPTQ and AWQ pack them, in groups of the largest of 128, 64 and 32 that divides theirs.

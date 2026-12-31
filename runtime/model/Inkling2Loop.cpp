@@ -5,6 +5,7 @@
 #include "model/QwenTargetLoader.hpp"
 #include "model/SafetensorsTarget.hpp"
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <string_view>
@@ -137,6 +138,7 @@ Inkling2LoopWeights loadTargetWeights(metal::MetalBackend &backend, Inkling2Loop
 }
 
 void includeFamilyProjections(QwenTargetGeometry &geometry, const Inkling2LoopWeights &weights) {
+  geometry.loraRank = weights.loraRank;
   for (const Inkling2LoopLayerWeights &layer : weights.layers) {
     geometry.include(layer.mixer.key);
     geometry.include(layer.mixer.value);

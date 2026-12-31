@@ -13,6 +13,7 @@
 #include "model/RuntimeInstrumentation.hpp"
 #include "ops/PageStorage.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -72,14 +73,14 @@ protected:
     return item;
   }
 
-  // One prefill command and one decode step of every lane.
+  // One prefill command and one decode step of every lane; `verifyRows` rows of each lane where a caller forces them.
   std::vector<LaneLogits> runLanes(model::Runtime &executor, const std::vector<std::vector<uint32_t>> &prompts,
-                                   uint32_t flags = 0) {
+                                   uint32_t flags = 0, uint32_t verifyRows = 0) {
     using namespace engine;
     const auto lanes = static_cast<uint32_t>(prompts.size());
-    const auto logits = [&](uint32_t lane) {
+    const auto logits = [&](uint32_t lane, uint32_t rows = 1) {
       const std::span<const float> last = model::RuntimeInstrumentation::lastLogits(executor, lane);
-      return std::vector<float>(last.begin(), last.begin() + vocabulary_);
+      return std::vector<float>(last.begin(), last.begin() + rows * vocabulary_);
     };
     std::vector<std::vector<uint32_t>> tables;
     for (uint32_t lane = 0; lane < lanes; ++lane) tables.push_back(laneTable(lane));
@@ -90,7 +91,7 @@ protected:
       EngineRequest request;
       request.id = ++id_;
       request.prompt = prompts[lane];
-      request.maxNewTokens = 2;
+      request.maxNewTokens = verifyRows ? verifyRows + 1 : 2;
       request.flags = flags;
       executor.beginColdRequest(request.modelView(), lane);
       const auto rows = static_cast<uint32_t>(prompts[lane].size());
@@ -112,7 +113,9 @@ protected:
     require(decoded.size() == lanes, "a decode step of several lanes returned another count of results");
     for (uint32_t lane = 0; lane < lanes; ++lane) {
       require(decoded[lane].failure.empty(), "a lane's decode step failed: " + decoded[lane].failure);
-      result[lane].step = logits(lane);
+      if (verifyRows)
+        require(model::RuntimeInstrumentation::lastVerifyRows(executor, lane) == verifyRows, "short verify step");
+      result[lane].step = logits(lane, std::max(1U, verifyRows));
       executor.end(items[lane].requestId);
     }
     return result;

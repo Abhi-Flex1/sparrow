@@ -15,8 +15,10 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -25,6 +27,7 @@ namespace splash::model {
 
 struct GgufTargetPlan;
 struct SafetensorsTargetPlan;
+class WeightImages;
 
 // Where an application reads or writes its bf16 rows: buffers.hidden[index], plane `index` of the block stack, or
 // plane `index` of the pass before's states (Inkling2LoopScratch).
@@ -329,8 +332,20 @@ struct Inkling2LoopAttentionWeights final {
   metal::MetalBuffer outputConvolution;
 };
 
-// mixerQueries is F32 [mixerQueries(layer)][hiddenSize], ffnQuery F32 [hiddenSize], ffnConvolution F32
-// [hiddenSize][taps]; only loop layers have messages.
+struct Inkling2LoopLora final {
+  metal::MetalBuffer a, b;
+  uint32_t rank;
+  float scale;
+};
+
+// A weight layer, which each of its applications runs: the block mix queries
+// of its mixer's input ([mixerQueries(layer)][hiddenSize] F32, none in layer
+// 0), its input norms by kind, its attention, the block mix query of its
+// FFN's input [hiddenSize] F32, the norm before its FFN, its MoE block (no
+// shared expert; its experts' NVFP4 scales are in their rows, so every pass
+// reads the same weights; its router's bias [experts] F32, which the
+// selection adds, is its selectionBias), the FFN output's convolution taps
+// [hiddenSize][taps] F32, and a loop layer's messages.
 struct Inkling2LoopLayerWeights final {
   metal::MetalBuffer mixerQueries;
   std::variant<Inkling2LoopSlidingInputs, Inkling2LoopFullInputs> inputs;
@@ -340,15 +355,31 @@ struct Inkling2LoopLayerWeights final {
   ops::BlockMoeWeights ffn;
   metal::MetalBuffer ffnConvolution;
   std::optional<Inkling2LoopMessageWeights> messages;
+  std::optional<Inkling2LoopLora> loraQ, loraK, loraV, loraO;
 };
 
 // outputQuery is the head's F32 block mix query; logitsProjection's rows past vocabularyTokens are padding.
 struct Inkling2LoopWeights final : QwenTargetWeightsBase {
   Inkling2LoopLayout layout;
   std::vector<Inkling2LoopLayerWeights> layers;
+  uint32_t loraRank = 0; // Largest rank of any loaded projection.
   ops::NormWeights embeddingNorm;
   metal::MetalBuffer outputQuery;
   ops::NormWeights finalNorm;
+};
+
+// Apple7/8: the validated optional lora.gguf beside an Inkling target, shared by its sizing, geometry and load.
+class Inkling2LoopAdapter final {
+public:
+  Inkling2LoopAdapter() = default;
+  Inkling2LoopAdapter(const std::filesystem::path &root, const Inkling2LoopLayout &layout);
+  [[nodiscard]] uint64_t bytes() const noexcept;
+  // Adds its image to the weights, their files, fingerprint and bytes.
+  void load(metal::MetalBackend &backend, WeightImages &images, Inkling2LoopWeights &weights) const;
+
+private:
+  struct Plan;
+  std::shared_ptr<const Plan> plan_;
 };
 
 // Throws unless the layout's values agree with each other, the shared dimensions and the kernels' constants.
@@ -376,7 +407,9 @@ void includeFamilyProjections(QwenTargetGeometry &geometry, const Inkling2LoopWe
 [[nodiscard]] QwenTargetScratchBytes qwenTargetScratchBytes(const Inkling2LoopLayout &layout,
                                                             const QwenTargetGeometry &geometry,
                                                             uint32_t prefillChunks, uint64_t tableRowBytes);
-// Of its relative attention, not the shared one.
+// The workspace its own attention takes, a prompt chunk's sequence's or a
+// decode step's (StepKind::Prefill, Decode), sized by its operator
+// (model/Inkling2LoopTarget.cpp) rather than the shared attention's.
 [[nodiscard]] ops::AttentionWorkspace qwenTargetAttentionWorkspace(const Inkling2LoopLayout &layout,
                                                                    const ops::ExecutionPlans &operators,
                                                                    const QwenTargetGeometry &geometry,

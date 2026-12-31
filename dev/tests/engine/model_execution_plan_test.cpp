@@ -7,6 +7,7 @@
 #include "model/ModelFactory.hpp"
 #include "model/QwenTargetLoader.hpp"
 #include "model/RuntimeArenas.hpp"
+#include "ops/AneFfn.hpp"
 #include "ops/BlockIndexer.hpp"
 #include "ops/KernelSelection.hpp"
 #include "ops/Lora.hpp"
@@ -20,6 +21,7 @@
 #include <bit>
 #include <initializer_list>
 #include <iostream>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -34,6 +36,10 @@ constexpr uint64_t kBytesPerSecondPerCore = 13'500'000'000;
 // By GPU family and cores: 20 cores of each family, and the Ultras' two dies.
 constexpr std::pair<uint32_t, uint32_t> kDevices[] = {{9, 20},  {9, 60},  {9, 80}, {10, 20},
                                                       {10, 64}, {10, 80}, {11, 20}};
+// With Apple7 and Apple8 (M1, M2: a 16-core M1 Pro, a 38-core M2 Max), whose
+// MMA tiles the fork's arenas hold too.
+constexpr std::pair<uint32_t, uint32_t> kAllDevices[] = {{7, 16},  {8, 38},  {9, 20}, {9, 60}, {9, 80},
+                                                         {10, 20}, {10, 64}, {10, 80}, {11, 20}};
 
 using namespace splash;
 
@@ -176,6 +182,41 @@ model::LoadedModel loadedModel(const decltype(Weights::layout) &family = {},
   result.target = std::move(target);
   result.draft.layout = draft;
   return result;
+}
+
+// On Apple7/8 the prefill arena holds the split partials and counters of the
+// ANE FFN split's GPU part of gate and up at every share the ANE can take,
+// whose narrower grids split K where the whole projections' do not.
+void checkAneFfnSplitScratch() {
+  const model::LoadedModel dense = loadedModel<model::Qwen3_8Weights>();
+  const auto &layer = std::get<model::Qwen3_8Weights>(dense.target).layers.front();
+  const ops::SwiGluProjections ffn{&layer.ffn.gate, &layer.ffn.up, &layer.ffn.down};
+  const uint32_t units = ops::AneFfn::units(std::span(&ffn, 1));
+  const uint32_t intermediate = layer.ffn.gate.outputSize, hidden = layer.ffn.gate.inputSize;
+  const auto geometry = model::RuntimeGeometry::from(dense, kv::Format::Int8, ops::GdnStateFormat::Float32);
+  for (uint32_t family : {7U, 8U})
+    for (uint32_t cores : {8U, 32U, 38U}) {
+      DeviceCapabilities device;
+      device.appleGpuFamily = family;
+      device.gpuCoreCount = cores;
+      const ops::ExecutionPlans plans(device, ops::Int8Activations::On);
+      const auto sizes = model::prefillTensorBytes(geometry, plans);
+      bool split = false;
+      for (uint32_t aneUnits = 1; aneUnits < units; ++aneUnits) {
+        const uint32_t gpu = intermediate - aneUnits * (intermediate / units);
+        for (uint32_t rows = ops::AneFfn::kMmaMinimumRows; rows <= ops::AneFfn::kMaximumRows; rows += 64)
+          for (const auto epilogue : {ops::LinearEpilogue::None, ops::LinearEpilogue::UpWithGate}) {
+            const auto plan = plans.linear().plan({{gpu, hidden}, rows, epilogue});
+            const auto required = plan.scratchSize();
+            split |= plan.configuration().splits > 1;
+            require(sizes[uint32_t(model::PrefillTensor::LinearPartials)] >= required.partials &&
+                        sizes[uint32_t(model::PrefillTensor::LinearCounters)] >= required.counters,
+                    "the prefill arena is below the ANE FFN split's gate/up of " + std::to_string(gpu) +
+                        " channels at " + std::to_string(rows) + " rows");
+          }
+      }
+      require(split, "no share of the ANE FFN split's gate and up splits K on Apple7/8");
+    }
 }
 
 // `rows` rows of `inputs` inputs in an oQh code.
@@ -436,7 +477,7 @@ void checkLaneScratch(const model::LoadedModel &loaded) {
       {{target.draftVocabulary.columns(target.vocabularySize), target.hiddenSize}, model::kDraftRows}};
   for (const auto &p : target.decodeProjections)
     matrices.push_back({{p.outputSize, p.inputSize}, model::kDecodeRows, p.planOutputs});
-  for (uint32_t family : {9U, 10U, 11U})
+  for (uint32_t family : {7U, 8U, 9U, 10U, 11U})
     for (uint32_t cores : {12U, 20U, 40U, 60U, 64U, 80U}) {
       const ops::ExecutionPlans plans = plansOf(family, cores);
       const auto scratch = model::DecodeArena::linearScratchSize(geometry, plans);
@@ -447,16 +488,23 @@ void checkLaneScratch(const model::LoadedModel &loaded) {
             const uint32_t rows = std::min(lanes * laneRows, geometry.target.stepRows());
             if (epilogue == ops::LinearEpilogue::GateUp && rows > ops::kMaximumDecodeTileRows) continue;
             const ops::LinearMatrix planned{planOutputs ? planOutputs : matrix.outputSize, matrix.inputSize};
-            const auto need = ops::Linear::plan({matrix, rows, epilogue},
-                                                plans.decodeLinear().plan({planned, rows, epilogue}).configuration(),
-                                                ops::FloatOutput::BFloat16)
-                                  .scratchSize();
-            require(scratch.input >= need.input && scratch.sums >= need.sums && scratch.partials >= need.partials &&
-                        scratch.counters >= need.counters,
-                    "decode arena scratch of " + std::to_string(runtimeLanes) + " lanes below a lane's plan: Apple" +
-                        std::to_string(family) + ", " + std::to_string(cores) + " cores, N " +
-                        std::to_string(matrix.outputSize) + ", K " + std::to_string(matrix.inputSize) + ", " +
-                        std::to_string(rows) + " rows, epilogue " + std::to_string(unsigned(epilogue)));
+            // Apple7/8 run a decode step of 33 to 56 rows as two passes (decodePassRows), each its own
+            // configuration at its own rows: a 48-row plan is a 32-row register plan and a 16-row one.
+            const auto selected = plans.decodeLinear().plan({planned, rows, epilogue});
+            std::span<const ops::LinearPlan> passes = selected.passes();
+            if (passes.empty()) passes = {&selected, 1};
+            for (const auto &pass : passes) {
+              const auto need = ops::Linear::plan({matrix, pass.workload().rows, epilogue}, pass.configuration(),
+                                                  ops::FloatOutput::BFloat16)
+                                    .scratchSize();
+              require(scratch.input >= need.input && scratch.sums >= need.sums &&
+                          scratch.partials >= need.partials && scratch.counters >= need.counters,
+                      "decode arena scratch of " + std::to_string(runtimeLanes) + " lanes below a lane's plan: Apple" +
+                          std::to_string(family) + ", " + std::to_string(cores) + " cores, N " +
+                          std::to_string(matrix.outputSize) + ", K " + std::to_string(matrix.inputSize) + ", " +
+                          std::to_string(pass.workload().rows) + " of " + std::to_string(rows) +
+                          " rows, epilogue " + std::to_string(unsigned(epilogue)));
+            }
           }
     }
   }
@@ -493,7 +541,7 @@ void checkDraftLogits(const model::LoadedModel &loaded) {
 // A step's MoE workspace fits the arena at any rows, also past 32, where plans take 32-row expert tiles.
 void checkDecodeStepMoe(const model::LoadedModel &loaded) {
   for (const auto &[lanes, stepRows] : {std::pair{4U, 64U}, {8U, 128U}, {32U, SPLASH_MAXIMUM_STEP_ROWS}})
-  for (const auto [family, cores] : kDevices) {
+  for (const auto [family, cores] : kAllDevices) {
     const auto geometry = model::RuntimeGeometry::from(loaded, kv::Format::Int8, ops::GdnStateFormat::Float32,
                                                        model::StreamedParts::loaded(loaded), lanes);
     const ops::ExecutionPlans plans = plansOf(family, cores);
@@ -513,7 +561,7 @@ void checkDecodeStepMoe(const model::LoadedModel &loaded) {
 // tensors hold.
 void checkDecodeStepRows(const model::LoadedModel &loaded) {
   const model::StreamedParts parts = model::StreamedParts::loaded(loaded);
-  for (const auto [family, cores] : kDevices) {
+  for (const auto [family, cores] : kAllDevices) {
     const ops::ExecutionPlans plans = plansOf(family, cores);
     const auto storage = [&](const model::RuntimeGeometry &geometry, uint32_t rows) {
       uint32_t most = 0;
@@ -674,7 +722,7 @@ void checkArenasHoldTheirLanes(const char *name, const model::LoadedModel &loade
                 std::to_string(model::plannedDecodeBytes(four, familyPlans)) + " and " +
                 std::to_string(model::plannedPrefillBytes(four, familyPlans)) + " bytes)");
   }
-  for (const auto [family, cores] : kDevices) {
+  for (const auto [family, cores] : kAllDevices) {
     const ops::ExecutionPlans familyPlans = plansOf(family, cores);
     uint64_t fewer = 0;
     for (const uint32_t lanes : checkedLanes(model::ExecutionLimits::maximumBatchWidth)) {
@@ -1196,6 +1244,7 @@ int main() {
     checkArenasWithoutGdnLayers();
     checkDenseHalves();
     checkPrefillInt8Scratch();
+    checkAneFfnSplitScratch();
     checkFamilyActivations();
     checkDraftLogits(loadedModel<model::Qwen3_8Weights>());
     checkDraftLogits(loadedModel<model::Qwen3_6MoeWeights>());

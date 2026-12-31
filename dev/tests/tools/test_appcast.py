@@ -160,7 +160,12 @@ class AppcastTests(unittest.TestCase):
         ]
         self.assertEqual(
             self.generate_command(None),
-            [f"{tool}/generate_appcast", "--account", "ai.inco.splash", *options],
+            [
+                f"{tool}/generate_appcast",
+                "--account",
+                "io.github.paperniuk.splash-m1",
+                *options,
+            ],
         )
         self.assertEqual(
             self.generate_command(Path("/keys/release")),
@@ -179,7 +184,7 @@ class AppcastTests(unittest.TestCase):
             self.assertEqual(
                 run.call_args.args[0],
                 ["security", "find-generic-password"]
-                + ["-s", "https://sparkle-project.org", "-a", "ai.inco.splash"],
+                + ["-s", "https://sparkle-project.org", "-a", package_app.BUNDLE_ID],
             )
 
 

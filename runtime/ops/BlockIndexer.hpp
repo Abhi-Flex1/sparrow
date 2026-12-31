@@ -7,6 +7,7 @@
 #include "ops/LaneRows.hpp"
 #include "ops/LaneTable.hpp"
 #include "ops/Normalization.hpp"
+#include "ops/PagedAttention.hpp"
 
 #include <cstdint>
 #include <span>
@@ -29,6 +30,8 @@ struct IndexerSequence final {
   uint32_t indexOffset = 0;
   uint32_t topBlocks = 0;
   uint32_t maskWords = 0;
+  // Apple7/8 take the register tile, as their attention does.
+  AttentionTile scoreTile = AttentionTile::Mpp;
   [[nodiscard]] uint32_t scoreStride() const noexcept { return maskWords * 32; }
 };
 
@@ -63,6 +66,7 @@ struct IndexerTreeRows final {
   BlockIndex index;
   uint32_t topBlocks = 0;
   uint32_t maskWords = 0;
+  AttentionTile scoreTile = AttentionTile::Mpp;
   [[nodiscard]] uint32_t scoreStride() const noexcept { return maskWords * 32; }
 };
 
@@ -83,7 +87,15 @@ struct IndexerCommit final {
 };
 
 struct BlockIndexer final {
-  // A block that the last row ends included.
+  [[nodiscard]] static constexpr const char *poolPipeline(bool tree, bool precise) noexcept {
+    return tree ? (precise ? "block_indexer_pool_tree_precise" : "block_indexer_pool_tree")
+                : (precise ? "block_indexer_pool_precise" : "block_indexer_pool");
+  }
+  [[nodiscard]] static constexpr const char *projectPoolPipeline(bool precise) noexcept {
+    return precise ? "block_indexer_project_pool_tree_precise" : "block_indexer_project_pool_tree";
+  }
+  // The complete blocks of BLOCK_INDEXER_BLOCK tokens before the last of
+  // `rows` rows from `firstPosition`, its own included.
   [[nodiscard]] static constexpr uint64_t completeBlocks(uint64_t firstPosition, uint32_t rows) noexcept {
     return (firstPosition + rows) / BLOCK_INDEXER_BLOCK;
   }
@@ -101,7 +113,8 @@ struct BlockIndexer final {
                              metal::MetalBuffer layout, const LayoutRows &rows);
   // ropeScale must be that of the queries' tables: YaRN's attention factor, or 1.
   static void addPool(metal::CommandGraph &graph, const IndexerSequenceBlocks &blocks, const NormWeights &keyNorm,
-                      metal::MetalBuffer inverseFrequencies, float ropeScale, const IndexerSequence &sequence);
+                      metal::MetalBuffer inverseFrequencies, float ropeScale, const IndexerSequence &sequence,
+                      bool precise);
   // The keys and query heads that a selection by codes holds, and the bytes of their codes, scales and limits.
   [[nodiscard]] static constexpr uint64_t codeEntries(uint32_t rows, uint32_t scoreStride) noexcept {
     return scoreStride + (uint64_t{rows} + 15) / 16 * 16 * BLOCK_INDEXER_HEADS;
@@ -117,15 +130,18 @@ struct BlockIndexer final {
   // Pools the block each row of a verify step completes into the row's block key. None goes into the index here.
   static void addTreePool(metal::CommandGraph &graph, const IndexerBlocks &blocks, metal::MetalBuffer blockKeys,
                           const NormWeights &keyNorm, metal::MetalBuffer inverseFrequencies, float ropeScale,
-                          const IndexerTreeRows &rows);
-  // addProject and addTreePool in one dispatch, whose pool reads the raw keys as the bf16 the projection writes.
+                          const IndexerTreeRows &rows, bool precise);
+  // A verify step's projection (addProject's, its layout the rows') and pool
+  // (addTreePool's, its keys the projection's `blocks.keys`) in one dispatch:
+  // the pool reads the rows' fp32 raw keys as the bf16 the projection writes.
   static void addTreeProjectPool(metal::CommandGraph &graph, metal::MetalBuffer query, metal::MetalBuffer key,
                                  const NormWeights &queryNorm, metal::MetalBuffer ropeCos, metal::MetalBuffer ropeSin,
                                  metal::MetalBuffer queries, const IndexerBlocks &blocks, metal::MetalBuffer blockKeys,
                                  const NormWeights &keyNorm, metal::MetalBuffer inverseFrequencies, float ropeScale,
-                                 const IndexerTreeRows &rows);
-  // Once the largest lane's anchor has more complete blocks than this, tree selection shards its radix passes across
-  // GPU cores and needs selectScratchRowBytes() of scratch for each row of the step.
+                                 const IndexerTreeRows &rows, bool precise);
+  // Tree selection shards its radix passes across GPU cores once the largest
+  // lane's anchor has more than this many complete blocks (128K tokens), with
+  // selectScratchRowBytes() of scratch a row of the step.
   static constexpr uint32_t kShardedSelectBlocks = 32768;
   [[nodiscard]] static constexpr uint64_t selectScratchRowBytes() noexcept {
     return BLOCK_INDEXER_SELECT_SCRATCH_ROW_BYTES;

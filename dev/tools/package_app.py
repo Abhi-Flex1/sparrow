@@ -17,15 +17,18 @@ sys.path.insert(0, str(ROOT))
 
 from dev.tools import package  # noqa: E402
 
-BUNDLE_ID = "ai.inco.splash"
+# The M1/M2 port's own identifier, apart from upstream's ai.inco.splash.
+BUNDLE_ID = "io.github.paperniuk.splash-m1"
 # Where Splash is released: each release carries the app's disk image and the
 # appcast that offers it (docs/package.md, Updates).
 RELEASES = f"https://github.com/{package.REPOSITORY}/releases"
 # The appcast the app checks for updates, the latest release's. Every app
 # shipped keeps this URL, so it never changes.
 APPCAST_URL = f"{RELEASES}/latest/download/appcast.xml"
-# The release key's public half, which every app shipped keeps.
-SPARKLE_PUBLIC_KEY = "QAOqAR9iWlOPmkqq0XgbaAPjP8Y/X0lJwfd+W4a9kSc="
+# The release key's public half. The M1/M2 port has none, so its app checks for no
+# update and never reads the appcast: upstream's updates would replace it with a
+# build that does not run on Apple7/8 GPUs.
+SPARKLE_PUBLIC_KEY = ""
 # The code Sparkle.framework holds besides its library, which installs an
 # update: the installer and the app that shows its progress.
 SPARKLE_HELPERS = ("Versions/B/Autoupdate", "Versions/B/Updater.app")
@@ -73,7 +76,11 @@ def build_number(commit="HEAD"):
 
 def info_plist(version, build, macos_min):
     """The app's Info.plist, without SUEnableAutomaticChecks, so that Sparkle asks on
-    the second launch."""
+    the second launch. The app starts Sparkle only where it holds a release key."""
+    sparkle = {"SUFeedURL": APPCAST_URL}
+    if SPARKLE_PUBLIC_KEY:
+        sparkle["SUPublicEDKey"] = SPARKLE_PUBLIC_KEY
+        sparkle["SUVerifyUpdateBeforeExtraction"] = True
     return {
         "CFBundleIdentifier": BUNDLE_ID,
         "CFBundleName": "Splash",
@@ -91,9 +98,7 @@ def info_plist(version, build, macos_min):
         # over plain HTTP on 127.0.0.1.
         "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
         "NSHumanReadableCopyright": "Copyright © Inco AI",
-        "SUFeedURL": APPCAST_URL,
-        "SUPublicEDKey": SPARKLE_PUBLIC_KEY,
-        "SUVerifyUpdateBeforeExtraction": True,
+        **sparkle,
     }
 
 

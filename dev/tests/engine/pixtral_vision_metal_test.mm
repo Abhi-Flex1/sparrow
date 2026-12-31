@@ -102,7 +102,8 @@ void checkPatchify(MetalBackend &backend, ops::ImageGrid grid, const std::string
 }
 
 // q and k turn in adjacent pairs, a head's first 32 by the row at theta^(-4i / 128), its last by the column at
-// theta^(-(4i + 2) / 128), positions from 0; v stays.
+// theta^(-(4i + 2) / 128), positions from 0; v stays. Where a pair's products cancel, the fp32 angle's error shows: 1.9e-5
+// of values of 1.8 at position 109 on an M1 Pro.
 void checkRope(MetalBackend &backend, ops::ImageGrid grid, const std::string &name) {
   const auto order = unitOrder(grid);
   const auto tokens = static_cast<uint32_t>(order.size());
@@ -126,7 +127,7 @@ void checkRope(MetalBackend &backend, ops::ImageGrid grid, const std::string &na
       const double expected[] = {x * std::cos(angle) - y * std::sin(angle), y * std::cos(angle) + x * std::sin(angle)};
       for (uint32_t part = 0; part < 2; ++part)
         require(std::fabs(bf16ToFloat(words(qkv)[at + part]) - expected[part]) <=
-                    0x1p-8 * std::fabs(expected[part]) + 1e-5,
+                    0x1p-8 * std::fabs(expected[part]) + 0x1p-16 * (std::fabs(x) + std::fabs(y)) + 1e-5,
                 "rope " + name + " token " + std::to_string(token) + " value " + std::to_string(index + part));
     }
   require(words(qkv)[uint64_t{tokens} * width] == kBf16Nan && std::isnan(floats(table)[uint64_t{positions} * kHeadDim]),

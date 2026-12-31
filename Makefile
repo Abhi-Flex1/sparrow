@@ -189,6 +189,8 @@ preflight: model-selection
 $(METAL_BUILD)/%.air: runtime/metal/kernels/%.metal $(KERNEL_HEADERS)
 	$(RUN_CONFIGURED) $(METAL) $(PROD_METALFLAGS) -c $< -o $@
 
+$(METAL_BUILD)/shared/gguf_repack_apple7_8.air: runtime/metal/kernels/shared/gguf_repack.metal
+
 # A new file each time: a running server has the old one mapped.
 $(LIB): $(PRODUCTION_AIRS)
 	$(RM) $@
@@ -242,6 +244,7 @@ ENGINE_CPP_SOURCES := \
 	runtime/ops/AneFfn.cpp \
 	runtime/ops/AneFfnCalibration.cpp \
 	runtime/ops/AneFfnMeasurement.cpp \
+	runtime/ops/Apple7Selection.cpp \
 	runtime/ops/DenseAttention.cpp \
 	runtime/ops/DenseLinear.cpp \
 	runtime/ops/DraftAttention.cpp \
@@ -332,6 +335,7 @@ ENGINE_CPP_SOURCES := \
 	runtime/model/Qwen4ExpTarget.cpp \
 	runtime/model/Flint.cpp \
 	runtime/model/Inkling2Loop.cpp \
+	runtime/model/Inkling2LoopAdapter.cpp \
 	runtime/model/Inkling2LoopGguf.cpp \
 	runtime/model/Inkling2LoopSafetensors.cpp \
 	runtime/model/Inkling2LoopSteps.cpp \

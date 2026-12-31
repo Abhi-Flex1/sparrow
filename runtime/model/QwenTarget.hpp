@@ -105,6 +105,8 @@ struct QwenTargetGeometry final : QwenTargetDimensions {
     return streamWidth() * ops::elementBytes(hyperStreamElement);
   }
   [[nodiscard]] constexpr uint32_t stepRows() const noexcept { return ExecutionLimits::stepRows(lanes); }
+  // The largest rank of the target's own LoRA adapter, which plans its low-rank scratch rows; zero without one.
+  uint32_t loraRank = 0;
   // A tensor of a step's rows holds as many as any of its plans stores.
   [[nodiscard]] constexpr uint32_t stepStorageRows() const noexcept { return ops::mostStorageRows(stepRows()); }
   uint32_t moeRouterFormat = ops::QuantizedSegment::kFloat32;
@@ -660,6 +662,8 @@ protected:
         if (ffn) layers.addPrefillExperts(runs[run], index);
         for (const size_t end = joins ? ends[run] : run + 1; !split && at < end; ++at) endLayer(at, index);
       }
+      // Leave space for display work between long prefill layers on Apple7/8.
+      if (operators_.calibration().simdgroupMma && !steps.front().decode && index + 1 < range.end) steps.front().graph.split();
     }
     for (size_t at = 0; split && at < steps.size(); ++at) endLayer(at, range.end - 1);
     std::vector<metal::MetalBuffer> outputs;

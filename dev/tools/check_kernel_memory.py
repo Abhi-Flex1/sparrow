@@ -46,7 +46,7 @@ from pathlib import Path
 # wrote; (handed over) or (fenced) where a kernel fences for the device.
 OWN: tuple[tuple[str, str, str], ...] = (
     (
-        "dense_linear_*_residual gguf_prefill_*_dense_*residual ane_ffn_join"
+        "dense_linear_*_residual gguf_prefill_*_dense_*residual ane_ffn_join inkling_lora_add"
         " dense_linear_*_silu_gated gguf_prefill_*_dense_silu_gated",
         "output",
         "each thread adds to or multiplies its own elements",
@@ -103,12 +103,12 @@ OWN: tuple[tuple[str, str, str], ...] = (
         " own, of as many as the dispatch says",
     ),
     (
-        "block_residual_mix_convolved block_residual_mix_norm_convolved",
+        "block_residual_mix_convolved* block_residual_mix_norm_convolved*",
         "current",
         "a threadgroup reads back the row it wrote",
     ),
     (
-        "block_indexer_select block_indexer_select_codes block_indexer_select_tree",
+        "block_indexer_select block_indexer_select_codes block_indexer_select_tree block_indexer_select_tree_apple7",
         "mask",
         "a threadgroup has its row's bitmap to itself",
     ),

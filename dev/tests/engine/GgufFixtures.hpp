@@ -5,6 +5,7 @@
 #import <Foundation/Foundation.h>
 
 #include "GgufFormatReference.hpp"
+#include "TestChecks.hpp"
 #include "TestFiles.hpp"
 #include "TestGguf.hpp"
 #include "model/GgufFile.hpp"
@@ -100,10 +101,12 @@ inline void check(bool ok, const std::string &what) {
   failures += !ok;
 }
 
-// Runs one group of checks; an exception fails the group, not the rest.
+// Runs one group of checks; an exception fails the group, not the rest, and
+// a group whose pipeline shader validation cannot compile is skipped
+// (splash::test::unlessUnvalidatable).
 template <class F> void guarded(const std::string &what, F run) {
   try {
-    run();
+    splash::test::unlessUnvalidatable(what, run);
   } catch (const std::exception &error) {
     check(false, what + ": " + error.what());
   }

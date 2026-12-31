@@ -95,8 +95,17 @@ Model refit(Model model, double share, double split) {
   return model;
 }
 
-// The units whose T, or T a unit either way within `maxAneUnits`, is least at its longest, as the timings can put T's
-// least a unit off; none unless T there gains kMinimumGain on the GPU alone.
+bool gainsEnough(double split, double gpuAlone) noexcept { return split <= (1.0 - kMinimumGain) * gpuAlone; }
+
+// The units whose T, or T a unit either way, is least at its longest: the
+// timings can put T's least a unit off, and a unit past where the ANE's part
+// takes the longer costs the ANE's time per unit, a unit short of it the
+// GPU's. Where the ANE's is the longer (M5 Max: 1.7 ms a unit of Qwen3.8-27B's
+// full-chunk layer against the GPU's 0.6), the choice keeps below T's least;
+// where the GPU's is (M6), it need not. Chunks of fewer rows, which the ANE
+// pads up to its functions' rows, move T's least lower still; minimumRows
+// keeps the split from the chunks it loses. The choice runs only if T there
+// gains kMinimumGain on the GPU alone.
 std::optional<uint32_t> choose(const Model &model, double gpuAlone, uint32_t units, uint32_t maxAneUnits) {
   if (!maxAneUnits || maxAneUnits >= units) throw std::invalid_argument("ANE FFN choice of no feasible units");
   std::vector<double> at(units);
@@ -110,7 +119,7 @@ std::optional<uint32_t> choose(const Model &model, double gpuAlone, uint32_t uni
   uint32_t chosen = 1;
   for (uint32_t aneUnits = 2; aneUnits <= maxAneUnits; ++aneUnits)
     if (longest(aneUnits) < longest(chosen)) chosen = aneUnits;
-  if (!(at[chosen] <= (1.0 - kMinimumGain) * gpuAlone)) return std::nullopt;
+  if (!gainsEnough(at[chosen], gpuAlone)) return std::nullopt;
   return chosen;
 }
 

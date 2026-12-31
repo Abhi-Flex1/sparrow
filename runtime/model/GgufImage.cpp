@@ -713,7 +713,9 @@ std::string imageFormats(const Image &image) {
   }
   for (const Copy &copy : image.copies) {
     const std::string written = copy.conversion == Conversion::None              ? typeName(copy.source.type)
-                                : copy.conversion == Conversion::NarrowToBfloat16 ? std::string("bf16")
+                                : copy.conversion == Conversion::NarrowToBfloat16 ||
+                                          copy.conversion == Conversion::RoundToBfloat16
+                                      ? std::string("bf16")
                                                                                  : std::string("f32");
     lines.push_back(copy.source.name + " " + std::to_string(copy.source.first) + "+" +
                     std::to_string(copy.source.rows) + " " + written);
@@ -765,6 +767,7 @@ bool mxfp8Block(std::span<const float, 32> values, std::span<uint8_t, 33> block)
 uint64_t convertedBytes(const TensorRows &source, Conversion conversion, uint64_t sourceBytes) {
   switch (conversion) {
   case Conversion::NarrowToBfloat16: return source.type == ggml::kF16 ? sourceBytes : sourceBytes / 2;
+  case Conversion::RoundToBfloat16: return sourceBytes;
   case Conversion::WidenToFloat32: return sourceBytes * 2;
   case Conversion::CenteredNorm: case Conversion::ScaledNorm: case Conversion::TransposeToFloat32:
   case Conversion::Decay: case Conversion::Logistic:
@@ -1048,10 +1051,18 @@ MetadataCheck::MetadataCheck(const GgufFile &file, std::string_view architecture
 void MetadataCheck::mismatch(const std::string &text) { mismatched_ += (mismatched_.empty() ? "" : ", ") + text; }
 
 void MetadataCheck::expect(std::string_view key, uint64_t value) {
-  const std::optional<uint64_t> found = file_.metadata().unsignedValue(prefix_ + std::string(key));
+  const std::string name = prefix_ + std::string(key);
+  const std::optional<uint64_t> found = file_.metadata().unsignedValue(name);
   if (found != value)
-    mismatch(std::string(key) + " " + (found ? std::to_string(*found) : "missing") + " (expected " +
-             std::to_string(value) + ")");
+    mismatch(std::string(key) + " " +
+             (found                               ? std::to_string(*found)
+              : file_.allowsMergedMetadata() && file_.metadata().contains(name) ? std::string("of another type")
+                                                : std::string("missing")) +
+             " (expected " + std::to_string(value) + ")");
+}
+
+void MetadataCheck::expectIfPresent(std::string_view key, uint64_t value) {
+  if (file_.metadata().contains(prefix_ + std::string(key))) expect(key, value);
 }
 
 // Equal up to F32 rounding.

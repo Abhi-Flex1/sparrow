@@ -770,6 +770,15 @@ inline void quant_register_format_switch(uint format, Body body) {
   }
 }
 #undef QUANT_FORMAT_CASE
+// quant_format_switch among the three formats of `among`. With function constants a pipeline holds only their paths: the
+// fused 32-row MMA kernel took 161 s to compile with every format's on an M2 Pro, 1.1 s with three.
+template <class Body>
+inline void quant_format_switch_among(uint format, uint3 among, Body body) {
+  quant_format_switch(format, [&](auto f) {
+    typedef decltype(f) F;
+    if (F::Id == among.x || F::Id == among.y || F::Id == among.z) body(f);
+  });
+}
 #define QUANT_SPLIT_FORMATS(X)                                                                                      \
   X(FmtQ80, q80) X(FmtAF8G32, af8g32) X(FmtAF8G64, af8g64) X(FmtAF8G128, af8g128) X(FmtZP8G32, zp8g32)             \
   X(FmtZP8G64, zp8g64) X(FmtZP8G128, zp8g128)

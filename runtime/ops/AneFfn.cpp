@@ -106,6 +106,14 @@ uint32_t AneFfn::units(std::span<const SwiGluProjections> layers) {
   return layers.front().gate->outputSize / kChannelUnit;
 }
 
+LinearScratchSize AneFfn::prefillScratchSize(const Linear &linear, ProjectionShape gate, uint32_t rows) {
+  LinearScratchSize bound;
+  if (!linear.calibration().simdgroupMma || gate.rotated || gate.outputSize % kChannelUnit) return bound;
+  for (uint32_t aneUnits = 1; aneUnits < gate.outputSize / kChannelUnit; ++aneUnits)
+    bound.include(linear.prefillSplitScratchSize({gpuChannels(gate.outputSize, aneUnits), gate.inputSize}, rows));
+  return bound;
+}
+
 uint32_t AneFfn::limitedUnits(uint32_t units) noexcept { return std::min(units - 1, kMostAneChannels / kChannelUnit); }
 
 std::string AneFfn::calibrationKey(std::span<const SwiGluProjections> layers, const Linear &linear) {
@@ -169,9 +177,13 @@ constexpr double kIntermediateFloor = 0x1p-9;
 static_assert(ANE_FFN_INT8_PEAK / kIntermediateFloor <= 65504.0,
               "the int8 peak over the floor fits fp16");
 
-std::vector<uint32_t> functionRows(uint32_t most) {
+// A function every kProgramStep rows from the least rows to `most`.
+std::vector<uint32_t> functionRows(uint32_t least, uint32_t most) {
+  constexpr size_t kMaximumFunctions = 15;
   std::vector<uint32_t> rows;
-  for (uint32_t row = AneFfn::kMinimumRows; row <= most; row += AneFfn::kProgramStep) rows.push_back(row);
+  for (uint32_t row = least; row < most && rows.size() + 1 < kMaximumFunctions; row += AneFfn::kProgramStep)
+    rows.push_back(row);
+  rows.push_back(most);
   return rows;
 }
 
@@ -450,23 +462,66 @@ std::string AneFfn::function(const Shape &shape, std::span<const Input> inputs, 
 
 AneFfn::AneFfn(metal::MetalBackend &backend, const Linear &linear, std::span<const SwiGluProjections> layers,
                Shares shares, Rows rows, std::function<bool()> interrupted, std::optional<bool> blocks, End end)
-    : AneFfn(backend, linear, layers, shares, std::move(interrupted), programRows(shares), blocks, end) {
+    : AneFfn(backend, linear, layers, shares, std::move(interrupted),
+             programRows(shares, linear.calibration().simdgroupMma, shapeOf(layers, shares.most()).hidden,
+                         rows.twoSteps),
+             blocks, end) {
   setRows(rows);
 }
 
-std::array<std::vector<uint32_t>, 2> AneFfn::programRows(Shares shares) {
-  if (!shares.twoSteps) return {shares.oneStep ? functionRows(kMaximumRows) : std::vector<uint32_t>{}, {}};
-  return {shares.oneStep ? functionRows(kTwoStepRows) : std::vector<uint32_t>{}, functionRows(kMaximumRows / 2)};
+uint32_t AneFfn::programSurfaces(Shares shares, uint32_t hidden, const std::array<std::vector<uint32_t>, 2> &rows) {
+  // Each input segment's rows and its gate and up weights, each down
+  // segment's weights, the token scales, the three row scales and the output.
+  const auto surfaces = [&](uint32_t units) {
+    return static_cast<uint32_t>(3 * segments(hidden).size() + segments(units * kChannelUnit).size() + 5);
+  };
+  const auto &[one, two] = rows;
+  // Shares of the same channels share the functions of the same rows.
+  const auto shared = shares.oneStep == shares.twoSteps
+                          ? std::ranges::count_if(two, [&](uint32_t row) { return std::ranges::count(one, row) != 0; })
+                          : 0;
+  return static_cast<uint32_t>(one.size()) * surfaces(shares.oneStep) +
+         static_cast<uint32_t>(two.size() - shared) * surfaces(shares.twoSteps);
+}
+
+std::array<std::vector<uint32_t>, 2> AneFfn::programRows(Shares shares, bool mma, uint32_t hidden,
+                                                         uint32_t twoSteps) {
+  const uint32_t least = minimumFunctionRows(mma);
+  const uint32_t lastSingle = (twoStepRows(mma) + kProgramStep - 2) / kProgramStep * kProgramStep;
+  std::array<std::vector<uint32_t>, 2> rows{
+      shares.oneStep ? functionRows(least, shares.twoSteps ? lastSingle : kMaximumRows) : std::vector<uint32_t>{},
+      shares.twoSteps ? functionRows(least, kMaximumRows / 2) : std::vector<uint32_t>{}};
+  if (!mma || !hidden) return rows;
+  const auto over = [&] { return programSurfaces(shares, hidden, rows) > kMostProgramSurfaces; };
+  if (over()) std::erase_if(rows[1], [&](uint32_t row) { return row + kProgramStep <= twoSteps / 2; });
+  while (over()) {
+    // The function, but each kind's least and most, whose rows the next runs
+    // for the least of its own.
+    std::vector<uint32_t> *from = nullptr;
+    size_t index = 0;
+    double lost = 1.0;
+    for (std::vector<uint32_t> &kind : rows)
+      for (size_t i = 1; i + 1 < kind.size(); ++i)
+        if (const double padding = 1.0 - static_cast<double>(kind[i]) / kind[i + 1]; padding < lost) {
+          from = &kind;
+          index = i;
+          lost = padding;
+        }
+    if (!from) break;
+    from->erase(from->begin() + static_cast<std::ptrdiff_t>(index));
+  }
+  return rows;
 }
 
 // A share's functions (programRows) hold every row count from kMinimumRows to its last function's.
 void AneFfn::setRows(Rows rows) {
   const auto &[one, two] = shares_;
-  const uint32_t lastOneStep = rows.twoSteps ? rows.twoSteps - 1 : kMaximumRows;
+  const uint32_t least = minimumFunctionRows(mma()), lastOneStep = rows.twoSteps ? rows.twoSteps - 1 : kMaximumRows;
   if ((!rows.oneStep && !rows.twoSteps) ||
-      (rows.oneStep && (!one || rows.oneStep < kMinimumRows || rows.oneStep > lastOneStep ||
+      (rows.oneStep && (!one || rows.oneStep < least || rows.oneStep > lastOneStep ||
                         lastOneStep > one->evaluations.back().rows)) ||
-      (rows.twoSteps && (!two || rows.twoSteps < kTwoStepRows || rows.twoSteps > kMaximumRows)))
+      (rows.twoSteps && (!two || rows.twoSteps < 2 * least || rows.twoSteps > kMaximumRows ||
+                         two->evaluations.front().rows - kProgramStep >= rows.twoSteps / 2)))
     throw std::invalid_argument("ANE FFN split has no function of its rows");
   rows_ = rows;
 }
@@ -476,7 +531,7 @@ AneFfn::AneFfn(metal::MetalBackend &backend, const Linear &linear, std::span<con
                const std::array<std::vector<uint32_t>, 2> &functionRows, std::optional<bool> blocks, End end)
     : backend_(backend), linear_(linear), end_(end), shape_(shapeOf(layers, shares.most())),
       stepRows_(functionRows[1].empty() ? kMaximumRows : functionRows[1].back()),
-      rows_{shares.oneStep ? kMinimumRows : 0, shares.twoSteps ? kTwoStepRows : 0},
+      rows_{shares.oneStep ? minimumFunctionRows(mma()) : 0, shares.twoSteps ? 2 * minimumFunctionRows(mma()) : 0},
       steps_(shares.oneStep ? Steps::One : Steps::Two), handoff_(backend, kHandoffBound) {
   if (shares.twoSteps && !fits(static_cast<uint32_t>(layers.size()), Steps::Two))
     throw std::invalid_argument("ANE FFN split of " + std::to_string(layers.size()) +
@@ -579,7 +634,27 @@ AneFfn::Steps AneFfn::steps(uint32_t rows) const noexcept {
 
 // Halves, the first the larger.
 uint32_t AneFfn::firstStepRows(uint32_t rows) const {
-  return splits(rows) && steps(rows) == Steps::Two ? (rows + 1) / 2 : rows;
+  if (!splits(rows) || steps(rows) != Steps::Two) return rows;
+  const uint32_t half = (rows + 1) / 2;
+  if (!linear_.calibration().simdgroupMma) return half;
+
+  // Apple7/8 can avoid an extra ANE function's padding by making one step
+  // end at a function boundary. Both steps still fit their half-arena.
+  const auto &evaluations = shares_[static_cast<size_t>(Steps::Two)]->evaluations;
+  uint32_t best = half;
+  std::array<uint32_t, 3> least{};
+  for (const Evaluation &evaluation : evaluations) {
+    const uint32_t first = evaluation.rows;
+    if (first + kMmaMinimumRows > rows || rows - first > kMaximumRows / 2) continue;
+    const uint32_t rest = rows - first;
+    const auto second = std::ranges::find_if(evaluations, [rest](const Evaluation &e) { return e.rows >= rest; });
+    if (second == evaluations.end()) continue;
+    const std::array<uint32_t, 3> rank{std::max(first, second->rows), first + second->rows, first > rest};
+    if (least[0] && rank >= least) continue;
+    best = first;
+    least = rank;
+  }
+  return best;
 }
 
 const AneFfn::Share &AneFfn::share() const {
@@ -677,7 +752,7 @@ void AneFfn::add(metal::CommandGraph &graph, uint32_t layer, const PrefillFfnBuf
 
 AneFfn::Join &AneFfn::encode(metal::CommandGraph &graph, uint32_t layer, const PrefillFfnBuffers &ffn,
                              metal::MetalBuffer residual, metal::MetalBuffer output, uint32_t rows, Parts parts) {
-  if (rows < kMinimumRows || rows > stepRows_)
+  if (rows < minimumFunctionRows(mma()) || rows > stepRows_)
     throw std::invalid_argument("ANE FFN split does not take a step of these rows");
   const bool next = layer == layersAdded_,
              again = steps_ == Steps::Two && layersAdded_ && layer + 1 == layersAdded_;

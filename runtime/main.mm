@@ -1,3 +1,4 @@
+#include "AppleSevenEight.hpp"
 #include "AwakeClock.hpp"
 #include "LegacyWeightCache.hpp"
 #include "StderrLine.hpp"
@@ -137,7 +138,12 @@ void printUsage(std::string_view executable) {
       " [--ple-memory BYTES|auto|off] [--ple-file-cache on|off|auto]"
       " [--expert-memory BYTES|auto|off] [--expert-file-cache on|off] [--sparse-kv-memory BYTES|auto]"
       " [--kv-spill always] [--verify-rows auto|all]"
-      " [--max-concurrent-requests REQUESTS] [--loop-adapter DIRECTORY]");
+      " [--max-concurrent-requests REQUESTS] [--loop-adapter DIRECTORY]" +
+      (metal::hostUsesApple7Or8()
+           ? " [--ane-ffn-share SHARE] [--ane-ffn-minimum-rows ROWS]"
+             " [--prefill-mode bounded|full] [--prefill-bound-ms MILLISECONDS]"
+             " [--prefill-bound-scope buffer|command] [--contended-prefill-rows ROWS]"
+           : ""));
   writeStderrLine("       " + command + " model-check mlx-affine none|safetensors CONFIG [SHARDS] [DRAFT_CONFIG]");
   writeStderrLine("       " + command + " model-check gguf none|gguf CONFIG GGUF_HEADERS [DRAFT_CONFIG]");
   writeStderrLine("       " + command + " vision-check mlx-affine|gguf safetensors|gguf CONFIG ROOT [headers]");
@@ -194,6 +200,9 @@ bootstrapConfig(const engine::NativeArguments &arguments) {
     config.resources.cacheRoot = config.resources.defaultCacheRoot;
   config.nativeLoop.engine.maxContext = arguments.maxContext;
   config.nativeLoop.engine.scheduling = arguments.scheduling;
+  config.nativeLoop.engine.prefillCommandMilliseconds = arguments.prefillCommandMilliseconds;
+  config.nativeLoop.engine.prefillBoundPerBuffer = arguments.prefillBoundPerBuffer;
+  config.nativeLoop.engine.contendedPrefillRows = arguments.contendedPrefillRows;
   config.nativeLoop.gpuSharePercent = arguments.gpuSharePercent;
   return config;
 }
@@ -253,7 +262,7 @@ int serveNative(int argc, char **argv) {
 
   std::unique_ptr<engine::ServingRuntime> runtime;
   try {
-    const engine::NativeArguments arguments = engine::parseNativeArguments(argc, argv);
+    const engine::NativeArguments arguments = engine::parseNativeArguments(argc, argv, metal::hostUsesApple7Or8());
     pressureMonitor.emplace(transport.controlNotifier());
     engine::StartupRetryWindow recovery(supervision::kStartRetryWindow);
     bool reportedRecoveryWait = false;

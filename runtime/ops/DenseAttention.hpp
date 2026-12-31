@@ -23,8 +23,8 @@ class DenseAttention final {
 public:
   explicit DenseAttention(const DeviceCapabilities &device) noexcept;
 
-  // Whole tiles of 32.
-  [[nodiscard]] static uint32_t paddedQueries(uint32_t rows) noexcept;
+  // Whole tiles of 32, of 64 on Apple7/8.
+  [[nodiscard]] uint32_t paddedQueries(uint32_t rows) const noexcept;
   // Whole tiles of 128, finite past the rows.
   [[nodiscard]] static uint32_t paddedKeys(uint32_t rows) noexcept;
   // softmax(q k^T scale) v, every row over all `rows` keys; heads are of 64, 72, 96 or 128 dimensions.
@@ -35,6 +35,9 @@ private:
   // The kernel that keeps its scores in matmul2d's lanes.
   bool lanes_;
   uint32_t cores_;
+  // Apple7/8's kernel, which reads keys and values 16 bytes at a time: their views and strides take whole eights of
+  // elements.
+  bool mma_;
 };
 
 } // namespace splash::ops

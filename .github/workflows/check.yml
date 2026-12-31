@@ -23,9 +23,9 @@ jobs:
         run: |
           python3 -m py_compile panel/server.py panel/memory.py
           bash -n sparrow
-      - name: Verify patch applies cleanly to upstream tag 1.9.3
+      - name: Verify patch applies cleanly to upstream tag 1.9.3-m1
         run: |
-          test -s patches/sparrow-1.9.3.patch
+          test -s patches/sparrow-1.9.3-m1.patch
           test -f LICENSE
           test -f NOTICE
           test -f THIRD_PARTY_NOTICES

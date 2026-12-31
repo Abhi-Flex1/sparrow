@@ -39,6 +39,7 @@ public:
   [[nodiscard]] const Linear &draftLinear() const noexcept { return draftLinear_; }
   [[nodiscard]] const Linear &draftDecodeLinear() const noexcept { return draftDecodeLinear_; }
   [[nodiscard]] const KernelCalibration &calibration() const noexcept { return linear_.calibration(); }
+  [[nodiscard]] AttentionTile attentionTile() const noexcept { return attentionTile_; }
   // The start's precision line. It names the int8 paths taken so far: all of them once warmup has planned every class.
   [[nodiscard]] std::string activationsDescription(kv::Layout layout, uint32_t queryHeads, uint32_t contextTokens,
                                                    std::span<const AttentionVariant> paged,
@@ -55,10 +56,15 @@ public:
   // The classes a start prices from the line between their neighbours (model::StepCosts).
   [[nodiscard]] std::vector<uint32_t> betweenRowClasses(bool trellis = false) const;
 
-  // `capacity` is the workspace bound to the command.
+  // `capacity` is the workspace bound to the command. Its dispatches hold about `pieceWork` row-history pairs at most;
+  // 0: no bound.
   [[nodiscard]] AttentionPlan attention(std::span<const kv::ChunkedPrefillParams> sequences, uint32_t queryHeads,
                                         kv::Layout layout, AttentionWorkspace capacity, StepKind step,
-                                        AttentionVariant variant = {}) const;
+                                        AttentionVariant variant = {}, uint64_t pieceWork = 0) const;
+  // Bounds each dispatch of a prompt chunk's attention on Apple7/8, so that it does not hold up the display.
+  [[nodiscard]] uint64_t prefillAttentionPieceWork() const noexcept {
+    return attentionTile_ == AttentionTile::Register ? kApple7PrefillAttentionPieceWork : 0;
+  }
   [[nodiscard]] DraftAttentionPlan draftAttention(
       DraftAttentionShape shape, uint32_t lanes) const;
   // A lane's rows of a draft's step. Alone, those past eight cost neural accelerators little: passes wait for weights.
@@ -100,6 +106,7 @@ private:
   Linear decodeLinear_;
   Linear draftLinear_;
   Linear draftDecodeLinear_;
+  AttentionTile attentionTile_;
 };
 
 } // namespace splash::ops
