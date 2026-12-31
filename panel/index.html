@@ -603,7 +603,7 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
     <p class="hint" style="margin:8px 0 6px" data-t="load_settings_sub">Saved locally and applied on the next Load. Leave optional fields blank for defaults.</p>
     <form id="cfgForm" onsubmit="return false">
       <div class="setrow"><div class="d"><span data-t="cfg_model">Model ID (Hugging Face or display name)</span><br><code>--model</code></div>
-        <div class="ctl"><input class="input" name="model" id="cModel" placeholder="unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS"></div></div>
+        <div class="ctl"><input class="input" name="model" id="cModel" placeholder="unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS"></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_served_name">API display model name (optional; comma-separated for extra aliases)</span><br><code>--served-model-name · --announce-served-name</code></div>
         <div class="ctl"><input class="input" name="served_model_name" id="cServedName" placeholder="Blank = use Model ID (e.g. qwen4-35b)"></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_model_dir">Local GGUF file or model directory (optional)</span><br><code>--model-dir</code><div class="pick-note" id="modelDirNote"></div></div>
@@ -737,7 +737,7 @@ const I18N = {
     guide_html: `
       <ul>
         <li><b>Recommended 16GB Main Model (fastest tested):</b> <a href="https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF" target="_blank">AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF</a> — download <b><code>AD-IQ2_XS</code></b> (~22.6 GiB, both shards <code>00001-of-00002.gguf</code> &amp; <code>00002-of-00002.gguf</code>).<button type="button" class="guide-fill" data-fill-model="AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF">Use ID</button></li>
-        <li><b>Standard GGUF (auto-download if local path is blank):</b> <a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">unsloth/Qwen4-35B-A3B-GGUF</a> (<code>IQ2_XS</code> / <code>UD-Q4_K_M</code>).<button type="button" class="guide-fill" data-fill-model="unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS">Use ID</button></li>
+        <li><b>Standard GGUF (auto-download if local path is blank):</b> <a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">unsloth/Qwen4-35B-A3B-GGUF</a> (<code>UD-IQ2_XS</code> / <code>UD-Q4_K_M</code>).<button type="button" class="guide-fill" data-fill-model="unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS">Use ID</button></li>
         <li><b>DFlash2 Speculative Draft (required for top speed):</b> <a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2" target="_blank">incoai/Qwen4-35B-A3B-DFlash2</a> (~754 MiB; auto-fetched when <code>--draft-model</code> is blank).</li>
       </ul>
       <div class="hint" style="margin-bottom:4px">Expected local directory layout (clicking <b>Folder</b> on <code>--model-dir</code> automatically detects shard <code>00001</code>):</div>
@@ -887,7 +887,7 @@ const I18N = {
     guide_html: `
       <ul>
         <li><b>16GB Mac 实测最推荐主模型：</b><a href="https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF" target="_blank">AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF</a> — 下载 <b><code>AD-IQ2_XS</code></b>（约 22.6 GiB，需下载同一行的 2 个分片 <code>00001-of-00002.gguf</code> 和 <code>00002-of-00002.gguf</code>）。<button type="button" class="guide-fill" data-fill-model="AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF">填入模型名</button></li>
-        <li><b>标准 GGUF 备选（留空本地路径可自动下载）：</b><a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">unsloth/Qwen4-35B-A3B-GGUF</a>（如 <code>IQ2_XS</code> / <code>UD-Q4_K_M</code>）。<button type="button" class="guide-fill" data-fill-model="unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS">填入模型名</button></li>
+        <li><b>标准 GGUF 备选（留空本地路径可自动下载）：</b><a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">unsloth/Qwen4-35B-A3B-GGUF</a>（如 <code>UD-IQ2_XS</code> / <code>UD-Q4_K_M</code>）。<button type="button" class="guide-fill" data-fill-model="unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS">填入模型名</button></li>
         <li><b>DFlash2 推测解码草稿模型（提速必备）：</b><a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2" target="_blank">incoai/Qwen4-35B-A3B-DFlash2</a>（约 754 MiB；留空 <code>--draft-model</code> 时引擎会自动拉取）。</li>
       </ul>
       <div class="hint" style="margin-bottom:4px">推荐本地目录结构（点「选文件夹」选中 <code>gguf-iq2xs/</code> 时会自动定位 <code>00001</code> 分片）：</div>
