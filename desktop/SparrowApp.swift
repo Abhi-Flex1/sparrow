@@ -35,7 +35,7 @@ private struct PanelStateResponse: Decodable {
 
 @MainActor
 @main
-final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     private var window: NSWindow!
     private var webView: WKWebView!
     private var statusItem: NSStatusItem!
@@ -52,6 +52,8 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var pollTimer: Timer?
     private var isQuitting = false
     private var pendingDownloadDestination: URL?
+    private var lastMouseDownEvent: NSEvent?
+    private var mouseMonitor: Any?
 
     static func main() {
         let app = NSApplication.shared
@@ -80,6 +82,10 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         isQuitting = true
         pollTimer?.invalidate()
         pollTimer = nil
+        if let monitor = mouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseMonitor = nil
+        }
         terminateEmbeddedPanel()
         return .terminateNow
     }
@@ -215,13 +221,39 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
-        // Inject macos-app class so header leaves clean room for native macOS traffic lights.
+        config.userContentController.add(self, name: "windowDrag")
+        // Inject macos-app class (traffic-light inset) and native header drag / double-click zoom bridge.
+        let dragJS = """
+        document.documentElement.classList.add('macos-app');
+        document.addEventListener('mousedown', function(e) {
+          if (e.button !== 0) return;
+          var t = e.target;
+          if (!t || !t.closest) return;
+          if (t.closest('button, a, input, select, textarea, label, summary, [role="button"]')) return;
+          var inHeader = Boolean(t.closest('header.top'));
+          var inBoot = Boolean(document.body && document.body.dataset.bootSplash === '1');
+          var inObBackdrop = Boolean(t.classList && t.classList.contains('ob-wrap'));
+          var inTopStrip = e.clientY <= 38 && !t.closest('.ob-card, .drawer');
+          if (!inHeader && !inBoot && !inObBackdrop && !inTopStrip) return;
+          e.preventDefault();
+          try {
+            window.webkit.messageHandlers.windowDrag.postMessage(e.detail === 2 ? 'zoom' : 'drag');
+          } catch (_) {}
+        }, true);
+        """
         let script = WKUserScript(
-            source: "document.documentElement.classList.add('macos-app');",
+            source: dragJS,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         )
         config.userContentController.addUserScript(script)
+
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            if let self, event.window === self.window {
+                self.lastMouseDownEvent = event
+            }
+            return event
+        }
 
         webView = WKWebView(frame: rect, configuration: config)
         webView.autoresizingMask = [.width, .height]
@@ -246,7 +278,7 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         h1{margin:0 0 8px;font-size:26px;font-weight:800;letter-spacing:-.5px}
         p{margin:0;color:var(--muted);font-size:13.5px}
         @keyframes p{0%,100%{opacity:.35;transform:scale(.9)}50%{opacity:1;transform:scale(1.15)}}
-        </style></head><body><div class="box"><h1><span class="dot"></span>Sparrow</h1><p>Starting local control panel…</p></div></body></html>
+        </style></head><body data-boot-splash="1"><div class="box"><h1><span class="dot"></span>Sparrow</h1><p>Starting local control panel…</p></div></body></html>
         """
         webView.loadHTMLString(html, baseURL: nil)
     }
@@ -518,6 +550,22 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     @objc private func quitApp() {
         NSApp.terminate(nil)
+    }
+
+    // MARK: - WKScriptMessageHandler (Native Window Drag & Double-Click Zoom)
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "windowDrag", let action = message.body as? String else { return }
+        if action == "zoom" {
+            window.performZoom(nil)
+            return
+        }
+        if action == "drag" {
+            guard (NSEvent.pressedMouseButtons & 1) != 0 else { return }
+            if let ev = lastMouseDownEvent ?? NSApp.currentEvent {
+                window.performDrag(with: ev)
+            }
+        }
     }
 
     // MARK: - WKNavigationDelegate & WKUIDelegate (External links + Markdown Export)

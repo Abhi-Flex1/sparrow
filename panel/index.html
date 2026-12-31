@@ -25,7 +25,7 @@ svg.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-widt
 /* top bar */
 header.top { white-space: nowrap; position: sticky; top: 0; z-index: 20; height: 60px; display: flex; align-items: center; gap: 20px; padding: 0 16px;
          background: var(--card); border-bottom: 1px solid var(--line); }
-html.macos-app header.top { padding-left: 84px; }
+html.macos-app header.top { padding-left: 84px; user-select: none; -webkit-user-select: none; cursor: default; }
 /* onboarding modal (Strata minimal style) */
 .ob-wrap { position: fixed; inset: 0; z-index: 50; background: rgba(15,17,20,.46); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
            display: none; align-items: center; justify-content: center; padding: 20px; }
