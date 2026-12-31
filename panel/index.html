@@ -480,38 +480,36 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
     <!-- Step 2: Model Selection -->
     <div id="obStep2" style="display:none">
       <div class="ob-head">
-        <div class="brand"><h2 data-t="ob_m_title">Select Your Model</h2><span class="badge">16GB Mac</span></div>
+        <h2 data-t="ob_m_title">Select Model</h2>
         <span class="ob-step">2 / 2</span>
       </div>
-      <p class="ob-sub" data-t="ob_sub">Run Qwen4-35B-A3B locally in ~6.5 GB RAM while keeping Chrome, IDE, and everyday apps open.</p>
-      <div class="ob-chip" id="obHostPill">—</div>
+      <div class="ob-chip" id="obHostPill" style="margin:8px 0 14px">—</div>
       <div class="ob-opts" id="obOpts">
         <div class="ob-opt on" data-mode="hf" tabindex="0">
-          <div class="ob-opt-top"><b data-t="ob_hf_title">Auto-download Qwen4-35B-A3B (Recommended)</b><span class="badge" data-t="ob_zero_cfg">One-click</span></div>
-          <div class="ob-opt-sub" data-t="ob_hf_sub">Automatically picks the best quantization for your Mac's memory and fetches the matching DFlash2 draft with live progress &amp; cancel support.</div>
+          <div class="ob-opt-top"><b data-t="ob_hf_title">Auto-download Qwen4-35B-A3B</b><span class="badge" data-t="ob_zero_cfg">Recommended</span></div>
           <div class="ob-tiers" id="obTiers" onclick="event.stopPropagation()">
             <button type="button" class="ob-tier on" data-hf-model="unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS">
-              <div class="ob-tier-top"><span>UD-IQ2_XS</span><span class="badge" id="tierBadge16" data-t="ob_tier_16">16GB Rec</span></div>
-              <div class="ob-tier-sub" data-t="ob_tier_iq2_sub">~22 GB disk · ~6.5 GB RAM · fastest 96K–256K</div>
+              <div class="ob-tier-top"><span>UD-IQ2_XS</span><span class="badge" id="tierBadge16" data-t="ob_tier_16">16GB</span></div>
+              <div class="ob-tier-sub" data-t="ob_tier_iq2_sub">22 GB · ~6.5 GB RAM</div>
             </button>
             <button type="button" class="ob-tier" data-hf-model="unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M">
-              <div class="ob-tier-top"><span>UD-Q4_K_M</span><span class="badge" id="tierBadge24" data-t="ob_tier_24">24GB+ Rec</span></div>
-              <div class="ob-tier-sub" data-t="ob_tier_q4_sub">~35 GB disk · higher 4-bit precision</div>
+              <div class="ob-tier-top"><span>UD-Q4_K_M</span><span class="badge" id="tierBadge24" data-t="ob_tier_24">24GB+</span></div>
+              <div class="ob-tier-sub" data-t="ob_tier_q4_sub">35 GB · 4-bit precision</div>
             </button>
           </div>
           <div class="ob-links" id="obManualLinks" onclick="event.stopPropagation()"></div>
         </div>
         <div class="ob-opt" data-mode="local" tabindex="0">
-          <div class="ob-opt-top"><b data-t="ob_local_title">Use a local GGUF model on this Mac</b></div>
-          <div class="ob-opt-sub" data-t="ob_local_sub">Already downloaded a Qwen4 GGUF folder or shard? Pick it directly with Finder.</div>
+          <div class="ob-opt-top"><b data-t="ob_local_title">Use local GGUF model</b></div>
+          <div class="ob-opt-sub" data-t="ob_local_sub">Pick a local GGUF folder or shard</div>
           <div class="ob-local" onclick="event.stopPropagation()">
             <div class="ob-local-row">
-              <input class="input" id="obModelDir" placeholder="Path to local GGUF folder or shard 1">
+              <input class="input" id="obModelDir" placeholder="Local GGUF folder or shard 1">
               <button type="button" class="btn sm" id="obPickModel"><svg class="i"><use href="#i-folder"/></svg><span data-t="pick_folder">Folder</span></button>
               <button type="button" class="btn sm" id="obPickModelFile"><svg class="i"><use href="#i-file"/></svg><span data-t="pick_file">File</span></button>
             </div>
             <div class="ob-local-row">
-              <input class="input" id="obDraftDir" placeholder="Optional: local DFlash2 draft folder">
+              <input class="input" id="obDraftDir" placeholder="Optional: DFlash2 draft folder">
               <button type="button" class="btn sm" id="obPickDraft"><svg class="i"><use href="#i-folder"/></svg><span data-t="pick_folder">Folder</span></button>
             </div>
           </div>
@@ -789,14 +787,12 @@ const I18N = {
     ob_lang_sub: "Choose your preferred language to get started. / 请先选择你的界面语言。",
     ob_lang_hint: "You can switch language anytime in the top bar.",
     ob_next: "Continue",
-    ob_m_title: "Select Your Model",
-    ob_sub: "Run Qwen4-35B-A3B locally in ~6.5 GB RAM while keeping Chrome, IDE, and everyday apps open.",
-    ob_zero_cfg: "One-click",
-    ob_hf_title: "Auto-download Qwen4-35B-A3B (Recommended)",
-    ob_hf_sub: "Automatically selects the best quantization for your Mac's RAM tier and fetches DFlash2 draft with live progress & cancel support.",
-    ob_tier_16: "16GB Rec", ob_tier_24: "24GB+ Rec",
-    ob_tier_iq2_sub: "~22 GB disk · ~6.5 GB RAM · fastest 96K–256K",
-    ob_tier_q4_sub: "~35 GB disk · higher 4-bit precision",
+    ob_m_title: "Select Model",
+    ob_zero_cfg: "Recommended",
+    ob_hf_title: "Auto-download Qwen4-35B-A3B",
+    ob_tier_16: "16GB", ob_tier_24: "24GB+",
+    ob_tier_iq2_sub: "22 GB · ~6.5 GB RAM",
+    ob_tier_q4_sub: "35 GB · 4-bit precision",
     ag_title: "One-click Agent Harness setup",
     ag_copy: "Copy config / command", ag_write_dsh: "Write ~/.dsh/cordis.patch.yml", ag_writing: "Writing...",
     ag_test: "Test API & Tool Calling", ag_testing: "Testing...",
@@ -804,11 +800,11 @@ const I18N = {
     ag_claude_desc: "Connect Claude Code via Anthropic /v1/messages (isolated env — does not alter your default Anthropic login), or run `./sparrow claude` from CLI.",
     ag_codex_desc: "Connect Codex CLI via OpenAI /v1/responses using Sparrow's current port, API model name, and key (or run `./sparrow codex`).",
     ag_opencode_desc: "Save as opencode.json in your project (or run `./sparrow opencode` to launch with an isolated profile).",
-    ob_links_html: 'Manual download: <a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">Hugging Face (GGUF)</a> · <a href="https://modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">ModelScope (GGUF)</a> · <a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2" target="_blank">DFlash2 Draft</a>',
-    ob_local_title: "Use a local GGUF model on this Mac",
-    ob_local_sub: "Already downloaded a Qwen4 GGUF folder or shard? Pick it directly with Finder.",
-    ob_ph_model: "Path to local GGUF folder or shard 1",
-    ob_ph_draft: "Optional: local DFlash2 draft folder",
+    ob_links_html: 'Manual: <a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">Hugging Face</a> · <a href="https://modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">ModelScope</a> · <a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2" target="_blank">DFlash2 Draft</a>',
+    ob_local_title: "Use local GGUF model",
+    ob_local_sub: "Pick a local GGUF folder or shard",
+    ob_ph_model: "Local GGUF folder or shard 1",
+    ob_ph_draft: "Optional: DFlash2 draft folder",
     ob_back: "← Back",
     ob_later: "Load Later",
     ob_load_now: "Load Now",
@@ -942,13 +938,11 @@ const I18N = {
     ob_lang_hint: "之后随时可以在右上角切换中英文。",
     ob_next: "下一步",
     ob_m_title: "选择模型",
-    ob_sub: "只用约 6.5 GB 内存就能在 16GB Mac 上流畅运行 Qwen4-35B-A3B，无需关闭 Chrome、IDE 等日常软件。",
-    ob_zero_cfg: "一键开箱",
-    ob_hf_title: "自动下载 Qwen4-35B-A3B（小白推荐）",
-    ob_hf_sub: "根据你这台 Mac 的内存自动推荐最合适的量化档位，首次加载自动拉取模型与 DFlash2 草稿（支持进度条与随时取消）。",
+    ob_zero_cfg: "推荐",
+    ob_hf_title: "自动下载 Qwen4-35B-A3B",
     ob_tier_16: "16GB 推荐", ob_tier_24: "24GB+ 推荐",
-    ob_tier_iq2_sub: "约 22 GB 磁盘 · ~6.5 GB 内存 · 极速 96K–256K",
-    ob_tier_q4_sub: "约 35 GB 磁盘 · 更高 4-bit 精度",
+    ob_tier_iq2_sub: "22 GB · 约 6.5 GB 内存",
+    ob_tier_q4_sub: "35 GB · 4-bit 高精度",
     ag_title: "一键接入 Agent Harness",
     ag_copy: "复制配置 / 命令", ag_write_dsh: "一键写入 ~/.dsh/cordis.patch.yml", ag_writing: "正在写入……",
     ag_test: "测试 API 与工具调用", ag_testing: "正在测试……",
@@ -956,11 +950,11 @@ const I18N = {
     ag_claude_desc: "通过 Anthropic /v1/messages 接入 Claude Code（环境变量隔离，不污染原有登录配置），或在命令行运行 `./sparrow claude`。",
     ag_codex_desc: "通过 OpenAI /v1/responses 接入 Codex CLI（自动带入当前端口、自定义模型名与 API Key），或运行 `./sparrow codex`。",
     ag_opencode_desc: "将下方 JSON 保存为项目下的 opencode.json，或直接在命令行运行 `./sparrow opencode` 启动。",
-    ob_links_html: '也可手动下载：<a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">Hugging Face</a> · <a href="https://modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">ModelScope 魔搭社区（支持国内网络直连）</a> · <a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2" target="_blank">DFlash2 草稿</a>',
-    ob_local_title: "选择本机已下载好的 GGUF 模型",
-    ob_local_sub: "如果电脑里已经下好了 Qwen4 GGUF 模型文件夹或分片，直接用访达选中即可。",
-    ob_ph_model: "本地 GGUF 文件夹或第 1 个分片路径",
-    ob_ph_draft: "可选：本地 DFlash2 草稿模型目录",
+    ob_links_html: '手动下载：<a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">Hugging Face</a> · <a href="https://modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">ModelScope（国内直连）</a> · <a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2" target="_blank">DFlash2 草稿</a>',
+    ob_local_title: "使用本机已有模型",
+    ob_local_sub: "选择本地 GGUF 文件夹或分片",
+    ob_ph_model: "本地 GGUF 文件夹或分片 1 路径",
+    ob_ph_draft: "可选：DFlash2 草稿目录",
     ob_back: "← 上一步",
     ob_later: "稍后加载模型",
     ob_load_now: "现在加载模型",
@@ -2050,14 +2044,10 @@ function renderOnboarding() {
       obHfModel = ramGbNum >= 24 ? "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M" : "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS";
     }
     syncOb();
-    const ramGb = String(ramGbNum);
-    const budGb = a.mib ? (a.mib / 1024).toFixed(1) : "7.4";
-    const tierNote = ramGbNum >= 24
-      ? (lang === "zh" ? "24GB+ 档 · 推荐 UD-Q4_K_M" : "24GB+ tier · UD-Q4_K_M rec.")
-      : (lang === "zh" ? "16GB 档 · 推荐 UD-IQ2_XS" : "16GB tier · UD-IQ2_XS rec.");
+    const recModel = ramGbNum >= 24 ? "UD-Q4_K_M" : "UD-IQ2_XS";
     $("obHostPill").innerHTML = lang === "zh"
-      ? `检测到：<b>${esc(sys.chip || "Apple Silicon")}</b> · <b>${ramGb} GB</b> 统一内存 · 预算 <b>${budGb} GB</b> · ${esc(tierNote)}`
-      : `Detected: <b>${esc(sys.chip || "Apple Silicon")}</b> · <b>${ramGb} GB</b> RAM · Budget <b>${budGb} GB</b> · ${esc(tierNote)}`;
+      ? `<b>${esc(sys.chip || "Apple Silicon")}</b> · ${ramGbNum} GB 内存 · 推荐 <b>${recModel}</b>`
+      : `<b>${esc(sys.chip || "Apple Silicon")}</b> · ${ramGbNum} GB RAM · Recommended: <b>${recModel}</b>`;
     if (S.settings && S.settings.model_dir && !$("obModelDir").value) {
       $("obModelDir").value = S.settings.model_dir;
       if (S.settings.draft_model) $("obDraftDir").value = S.settings.draft_model;
