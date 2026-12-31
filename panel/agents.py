@@ -383,7 +383,7 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     discovered_model, discovered_ctx = _discover_running_model(args.port, args.api_key)
-    model_id = args.model or discovered_model or "unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS"
+    model_id = args.model or discovered_model or "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS"
     ctx = discovered_ctx or args.context
     agent = "dsh" if args.agent == "deepseek-harness" else args.agent
 
