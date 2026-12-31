@@ -141,7 +141,7 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
   --port 8000
 ```
 
-*(Pass `--kv-format nvfp4` on `Qwen4-35B-A3B` for native 4-bit KV cache compression — `6,400 B/tok` vs `11,040 B/tok` in `int8`, ~1.7× more KV capacity; pass `--served-model-name <NAME> --announce-served-name` to customize the model name reported by `/v1/models` and API responses. Both are also configurable directly in the Web Control Panel.)*
+*(Pass `--kv-format nvfp4` on `Qwen4-35B-A3B` for native 4-bit KV cache compression — `6,400 B/tok` vs `11,040 B/tok` in `int8`, ~1.7× more KV capacity; pass `--served-model-name <NAME> --announce-served-name` to customize the model name reported by `/v1/models` and API responses; pass `--api-key <KEY>` to require Bearer / `x-api-key` authentication (default: none). All three are also configurable directly in the Web Control Panel.)*
 
 Connect any OpenAI- or Anthropic-compatible client (Claude Code, OpenCode, Codex, Cursor, etc.) to:
 - OpenAI Base URL: `http://127.0.0.1:8000/v1`

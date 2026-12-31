@@ -55,6 +55,7 @@ DEFAULTS = {
     "manual_memory": "7424M",
     "context": "96K",
     "port": 8000,
+    "api_key": "",
     "default_effort": "",
     "thinking_budget": "",
     "idle_release": "",
@@ -140,9 +141,11 @@ def port_busy(port):
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
-def fetch_status(port):
+def fetch_status(port, api_key=""):
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/status", timeout=1.5) as r:
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/status", headers=headers)
+        with urllib.request.urlopen(req, timeout=1.5) as r:
             st = json.load(r)
         return st if isinstance(st, dict) and "memory_governor" in st and "streamed_experts" in st else None
     except Exception:
@@ -249,8 +252,10 @@ def reader(proc):
         st = None
         if STARTED.search(line) or DONE.search(line):
             with lock:
-                port = (engine["config"] or {}).get("port")
-            st = fetch_status(port) if port else None
+                c = engine["config"] or {}
+                port = c.get("port")
+                api_key = c.get("api_key", "")
+            st = fetch_status(port, api_key) if port else None
         with lock:
             parse_line(line, st)
             if REFUSAL in line and engine["attempts"]:
@@ -325,6 +330,15 @@ def parse_served_names(raw):
 def effective_api_model(cfg):
     names, _ = parse_served_names(cfg.get("served_model_name", ""))
     return names[0] if names else (cfg.get("model") or DEFAULT_MODEL).strip()
+
+
+def validate_api_key(raw):
+    text = (raw or "").strip()
+    if not text:
+        return "", None
+    if any(ord(c) <= 32 or ord(c) >= 127 for c in text):
+        return "", "API key must contain only visible ASCII characters (no spaces)."
+    return text, None
 
 
 def _applescript_str(s):
@@ -744,6 +758,8 @@ def load_worker(cfg):
         ]
         if cfg.get("kv_format") and cfg["kv_format"] != "int8":
             cmd += ["--kv-format", cfg["kv_format"]]
+        if cfg.get("api_key"):
+            cmd += ["--api-key", cfg["api_key"]]
         served_names, _ = parse_served_names(cfg.get("served_model_name", ""))
         if served_names:
             for alias in served_names:
@@ -760,10 +776,11 @@ def load_worker(cfg):
 
         env = sparrow_env(cfg)
         api_model_tag = f" api_model={served_names[0]}" if served_names else ""
+        api_key_tag = " api_key=set" if cfg.get("api_key") else ""
         add_log(
             f"== panel: starting Sparrow {SPARROW_VERSION} "
             f"delta={env.get('SPLASH_CACHE_DELTA', '0')} swap={env['SPLASH_PREFILL_SWAP']} "
-            f"thin_kv={env['SPLASH_THIN_KV']} kv={cfg.get('kv_format', 'int8')}{api_model_tag} persistent={int(bool(cfg.get('persistent_cache', True)))} "
+            f"thin_kv={env['SPLASH_THIN_KV']} kv={cfg.get('kv_format', 'int8')}{api_model_tag}{api_key_tag} persistent={int(bool(cfg.get('persistent_cache', True)))} "
             f"cap={env.get('SPLASH_AHEAD_CAP', '1')} --max-memory {budget} --max-context {cfg['context']} "
             f"--port {cfg['port']} (reclaimable {host['reclaimable_mib']} MiB)"
         )
@@ -781,7 +798,7 @@ def load_worker(cfg):
                 if engine["state"] != "loading":
                     return
                 att = engine["attempts"][-1]
-            st = fetch_status(cfg["port"])
+            st = fetch_status(cfg["port"], cfg.get("api_key", ""))
             if st and st.get("ready"):
                 result = "ready"
             elif proc.poll() is not None:
@@ -825,6 +842,10 @@ def do_load(cfg):
         if served_err:
             return False, served_err
         cfg["served_model_name"] = ", ".join(served_names)
+        api_key, key_err = validate_api_key(cfg.get("api_key", ""))
+        if key_err:
+            return False, key_err
+        cfg["api_key"] = api_key
         model_dir = expand_path(cfg.get("model_dir", "").strip())
         if model_dir and not Path(model_dir).exists():
             return False, f"Local model path not found: {model_dir}"
@@ -979,7 +1000,7 @@ def sampler():
                 cfg = engine["config"] or load_settings()
                 own = engine["state"] in ("loading", "ready")
             port = cfg["port"]
-            st = fetch_status(port)
+            st = fetch_status(port, cfg.get("api_key", ""))
             with lock:
                 last_status.update(data=st, port=port, external=bool(st) and not own)
                 s = summarize(st)
@@ -1031,6 +1052,7 @@ def state_json():
             "model": (e.get("config") or s).get("model", DEFAULT_MODEL),
             "api_model": effective_api_model(e.get("config") or s),
             "api_model_aliases": parse_served_names((e.get("config") or s).get("served_model_name", ""))[0],
+            "api_key_enabled": bool((e.get("config") or s).get("api_key")),
             "efforts": EFFORTS,
             "delta_max": DELTA_MAX,
             "sys": dict(sysinfo),
@@ -1102,6 +1124,10 @@ class Handler(BaseHTTPRequestHandler):
             if served_err:
                 return self.send(400, {"ok": False, "message": served_err})
             cfg["served_model_name"] = ", ".join(served_names)
+            api_key, key_err = validate_api_key(cfg.get("api_key", ""))
+            if key_err:
+                return self.send(400, {"ok": False, "message": key_err})
+            cfg["api_key"] = api_key
             cfg["prefill_swap"] = bool(cfg.get("prefill_swap", True))
             cfg["thin_kv"] = bool(cfg.get("thin_kv", True))
             cfg["persistent_cache"] = bool(cfg.get("persistent_cache", True))
@@ -1137,13 +1163,17 @@ class Handler(BaseHTTPRequestHandler):
             cfg = engine["config"] or load_settings()
             port = cfg["port"]
             model_name = effective_api_model(cfg)
+            api_key = cfg.get("api_key", "")
         body["stream"] = True
         body.setdefault("stream_options", {"include_usage": True})
         body["model"] = model_name
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}/v1/chat/completions",
             data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
+            headers=headers,
         )
         try:
             up = urllib.request.urlopen(req, timeout=900)

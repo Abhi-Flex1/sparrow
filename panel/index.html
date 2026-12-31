@@ -108,17 +108,59 @@ html.macos-app header.top { padding-left: 84px; user-select: none; -webkit-user-
 .view { display: none; } .view.on { display: block; }
 
 /* chat */
-#chat.on { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#chat.on { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+.chat-shell { display: flex; flex: 1; min-height: 0; width: 100%; }
+.sidebar { width: 256px; flex: none; background: var(--card); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+@media (max-width: 820px) { .sidebar { width: 204px; } }
+.sb-top { padding: 14px 12px 10px; border-bottom: 1px solid var(--line2); display: flex; align-items: center; gap: 8px; }
+.sb-new { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 12px; border-radius: 11px; font-size: 13px; }
+.sb-list { flex: 1; overflow-y: auto; padding: 8px; }
+.sb-empty { padding: 26px 12px; text-align: center; color: var(--faint); font-size: 12.5px; line-height: 1.5; }
+.sb-item { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 10px; cursor: pointer; color: var(--muted); transition: background .12s, color .12s; margin-bottom: 2px; }
+.sb-item:hover { background: var(--bg); color: var(--text); }
+.sb-item.on { background: var(--bg); color: var(--text); font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); }
+.sb-meta { flex: 1; min-width: 0; }
+.sb-title { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sb-sub { font-size: 11px; color: var(--faint); margin-top: 2px; font-variant-numeric: tabular-nums; font-weight: 400; }
+.sb-del { opacity: 0; border: 0; background: none; color: var(--faint); padding: 4px; border-radius: 7px; cursor: pointer; flex: none; display: grid; place-items: center; }
+.sb-item:hover .sb-del, .sb-del:focus { opacity: 1; }
+.sb-del:hover { background: var(--bad-soft); color: var(--bad); }
+.chat-main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.drop-mask { position: absolute; inset: 14px; z-index: 25; border: 2px dashed var(--accent); border-radius: 18px; background: color-mix(in srgb, var(--card) 90%, transparent); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center; flex-direction: column; gap: 8px; pointer-events: none; color: var(--text); }
+.drop-mask.on { display: flex; }
+.drop-mask b { font-size: 16px; }
+.drop-mask span { font-size: 13px; color: var(--muted); }
 .view.on:not(#chat) { flex: 1; overflow-y: auto; }
-#msgs { flex: 1; overflow-y: auto; padding: 28px 16px 12px; }
+#msgs { flex: 1; overflow-y: auto; padding: 28px 20px 12px; }
 .thread { max-width: 860px; margin: 0 auto; }
-.hero { text-align: center; margin-top: 15vh; }
-.hero h1 { font-size: 40px; font-weight: 800; letter-spacing: -1px; margin: 0 0 10px; }
-.hero p { color: var(--muted); margin: 0; font-size: 15px; }
-.hero .warn { margin-top: 18px; color: var(--warn); }
+.hero { text-align: center; margin-top: 13vh; }
+.hero h1 { font-size: 40px; font-weight: 800; letter-spacing: -.8px; margin: 0 0 12px; }
+.hero-notice { max-width: 580px; margin: 0 auto; padding: 12px 16px; border-radius: 13px; background: var(--card); border: 1px solid var(--line); color: var(--muted); font-size: 13px; line-height: 1.65; box-shadow: var(--shadow); }
+.hero-notice b { color: var(--text); font-weight: 600; }
+.hero .warn { margin-top: 16px; color: var(--warn); font-size: 13.5px; }
 .msg { margin: 0 0 22px; }
 .msg.user { display: flex; justify-content: flex-end; }
 .msg.user .bubble { background: var(--card); border: 1px solid var(--line); border-radius: 16px 16px 4px 16px; padding: 10px 14px; max-width: 80%; white-space: pre-wrap; box-shadow: var(--shadow); }
+.msg-atts { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.msg-att-img { max-width: 220px; max-height: 160px; border-radius: 10px; border: 1px solid var(--line); display: block; object-fit: cover; }
+.msg-att-file { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.att-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.att-list:empty { display: none; }
+.att-chip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 8px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); font-size: 12px; max-width: 240px; }
+.att-thumb { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; flex: none; }
+.att-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 500; }
+.att-size { color: var(--faint); font-size: 11px; flex: none; }
+.att-rm { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 1px 4px; border-radius: 6px; line-height: 1; font-size: 14px; }
+.att-rm:hover { background: var(--bad-soft); color: var(--bad); }
+.att-warn { width: 100%; font-size: 11.5px; color: var(--warn); }
+.ctx-ring-wrap { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 10px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; cursor: default; margin-right: 4px; user-select: none; -webkit-user-select: none; outline: none; }
+.ctx-ring-wrap:hover, .ctx-ring-wrap:focus-within { background: var(--bg); color: var(--text); }
+.ctx-ring { width: 18px; height: 18px; display: block; flex: none; }
+.ctx-pop { position: absolute; right: 0; bottom: calc(100% + 10px); min-width: 230px; padding: 10px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 10px 28px rgba(0,0,0,.15); opacity: 0; pointer-events: none; transform: translateY(4px); transition: opacity .15s, transform .15s; z-index: 40; font-size: 12px; color: var(--text); white-space: nowrap; }
+.ctx-ring-wrap:hover .ctx-pop, .ctx-ring-wrap:focus-within .ctx-pop { opacity: 1; transform: none; }
+.ctx-pop-title { font-weight: 700; margin-bottom: 5px; font-size: 12.5px; }
+.ctx-pop-row { display: flex; justify-content: space-between; gap: 16px; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
+.ctx-pop-row b { color: var(--text); font-weight: 600; }
 .msg.assistant .body { line-height: 1.7; }
 .msg .body p { margin: 0 0 10px; } .msg .body h3 { margin: 14px 0 8px; font-size: 16px; }
 .msg .body ul, .msg .body ol { margin: 0 0 10px; padding-left: 22px; }
@@ -286,6 +328,7 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
   <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></symbol>
 </svg>
 
 <header class="top">
@@ -319,19 +362,44 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
 
 <!-- ============ Chat ============ -->
 <section class="view" id="chat">
-  <div id="msgs"><div class="thread" id="thread"></div></div>
-  <div class="composer-wrap">
-    <form class="composer" id="composer">
-      <textarea id="input" placeholder="Ask anything..." rows="2" aria-label="Message"></textarea>
-      <div class="bar">
-        <button type="button" class="icon-btn" id="newChat"><svg class="i"><use href="#i-plus"/></svg></button>
-        <button type="button" class="icon-btn" id="saveChat"><svg class="i"><use href="#i-down"/></svg></button>
-        <button type="button" class="chip" id="openSettings"><svg class="i"><use href="#i-gear"/></svg><span data-t="chat_settings">Chat settings</span></button>
-        <span class="spacer"></span>
-        <span class="hint" data-t="shift_enter">Shift+Enter for newline</span>
-        <button type="submit" class="send" id="sendBtn"><svg class="i"><use href="#i-send"/></svg></button>
+  <div class="chat-shell">
+    <aside class="sidebar" id="chatSidebar">
+      <div class="sb-top">
+        <button type="button" class="btn sb-new" id="newChat"><svg class="i"><use href="#i-plus"/></svg><span data-t="new_chat">New chat</span></button>
       </div>
-    </form>
+      <div class="sb-list" id="convList"></div>
+    </aside>
+    <div class="chat-main" id="chatMain">
+      <div class="drop-mask" id="dropMask">
+        <svg class="i" style="width:28px;height:28px;color:var(--accent)"><use href="#i-file"/></svg>
+        <b data-t="drop_title">Drop files or images here</b>
+        <span data-t="drop_sub">Supports images, PDFs, code, and text files</span>
+      </div>
+      <div id="msgs"><div class="thread" id="thread"></div></div>
+      <div class="composer-wrap">
+        <form class="composer" id="composer">
+          <div class="att-list" id="attList"></div>
+          <textarea id="input" placeholder="Ask anything..." rows="2" aria-label="Message"></textarea>
+          <div class="bar">
+            <button type="button" class="icon-btn" id="attachBtn" title="Upload files or images"><svg class="i"><use href="#i-plus"/></svg></button>
+            <input type="file" id="fileInput" multiple hidden accept="image/*,.pdf,.txt,.md,.markdown,.json,.csv,.tsv,.xml,.yaml,.yml,.toml,.ini,.log,.py,.js,.ts,.tsx,.jsx,.html,.css,.scss,.c,.cpp,.h,.hpp,.mm,.m,.swift,.rs,.go,.java,.kt,.sh,.zsh,.sql,.diff,.patch">
+            <button type="button" class="icon-btn" id="saveChat"><svg class="i"><use href="#i-down"/></svg></button>
+            <button type="button" class="chip" id="openSettings"><svg class="i"><use href="#i-gear"/></svg><span data-t="chat_settings">Chat settings</span></button>
+            <span class="spacer"></span>
+            <div class="ctx-ring-wrap" id="ctxRingWrap" tabindex="0" aria-label="Context usage">
+              <svg class="ctx-ring" viewBox="0 0 20 20" aria-hidden="true">
+                <circle cx="10" cy="10" r="7.5" fill="none" stroke="var(--line)" stroke-width="2.4"/>
+                <circle id="ctxRingArc" cx="10" cy="10" r="7.5" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="47.12" stroke-dashoffset="47.12" transform="rotate(-90 10 10)"/>
+              </svg>
+              <span id="ctxRingTxt">0%</span>
+              <div class="ctx-pop" id="ctxPop"></div>
+            </div>
+            <span class="hint" data-t="shift_enter">Shift+Enter for newline</span>
+            <button type="submit" class="send" id="sendBtn"><svg class="i"><use href="#i-send"/></svg></button>
+          </div>
+        </form>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -470,8 +538,8 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
       <div class="ctl"><select class="input" id="themeSel"><option value="auto" data-t="theme_auto">System</option><option value="light" data-t="theme_light">Light</option><option value="dark" data-t="theme_dark">Dark</option></select></div></div>
     <div class="setrow"><div class="d"><span data-t="lang_label">Language</span><br><code data-t="lang_sub">Default English; switches immediately</code></div>
       <div class="ctl"><select class="input" id="langSel"><option value="en">English</option><option value="zh">简体中文</option></select></div></div>
-    <div class="setrow"><div class="d"><span data-t="apikey_label">API key</span><br><code data-t="apikey_sub">No key is required locally; clients may pass any non-empty string</code></div>
-      <div class="ctl"><span class="hint" data-t="not_required">Not required</span></div></div>
+    <div class="setrow"><div class="d"><span data-t="apikey_label">API key</span><br><code data-t="apikey_sub">Optional; configure below in Engine launch settings (blank = no auth required)</code></div>
+      <div class="ctl"><span class="hint" id="apiKeyPrefVal" data-t="not_required">Not required</span></div></div>
   </div>
   <div class="card">
     <div class="head"><h2 data-t="load_settings">Engine launch settings</h2><span class="hint">panel/settings.json</span></div>
@@ -513,6 +581,8 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
         <div class="ctl"><input class="input" name="mmproj" id="cMmproj" placeholder="Optional path to mmproj-*.gguf"><button type="button" class="btn sm" id="pickMmprojFile"><svg class="i"><use href="#i-file"/></svg><span data-t="pick_file">File</span></button></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_port">API server port</span><br><code>--port</code></div>
         <div class="ctl"><input class="input" name="port" id="cPort" inputmode="numeric"></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_apikey">Custom API key (optional; blank = no auth required)</span><br><code>--api-key</code></div>
+        <div class="ctl"><input class="input" type="password" name="api_key" id="cApiKey" autocomplete="off" placeholder="Blank = no API key required"><button type="button" class="btn sm" id="toggleApiKey" data-t="key_show">Show</button><button type="button" class="btn sm" id="genApiKey" data-t="key_gen">Generate</button></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_effort">Default reasoning effort</span><br><code>--default-reasoning-effort</code></div>
         <div class="ctl"><select class="input" name="default_effort" id="cEffort"><option value="" data-t="eff_default">Model default</option><option value="none">none</option><option value="low">low</option><option value="high">high</option><option value="xhigh">xhigh</option></select></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_budget">Max reasoning tokens per request (blank = unlimited)</span><br><code>--thinking-token-budget</code></div>
@@ -542,7 +612,12 @@ const I18N = {
     nav_chat: "Chat", nav_monitor: "Monitor", nav_about: "Settings",
     load: "Load", unload: "Unload", save: "Save", save_load: "Save & Load", save_reload: "Save & Reload",
     chat_placeholder: "Ask anything...", chat_settings: "Chat settings", shift_enter: "Shift+Enter for newline",
-    new_chat: "New chat", save_chat: "Export chat (Markdown)", send: "Send", stop: "Stop", close: "Close",
+    new_chat: "New chat", attach_files: "Upload files or images", save_chat: "Export chat (Markdown)", send: "Send", stop: "Stop", close: "Close",
+    sb_empty: "No conversations yet.\nStart chatting or click New chat.", sb_untitled: "New conversation", sb_msgs: "msgs", sb_del: "Delete conversation",
+    drop_title: "Drop files or images to attach", drop_sub: "Supports images, PDFs, code, and text files (active in Chat tab only)",
+    att_vision_warn: "Vision is currently Off in Settings — images/PDFs require Vision On.",
+    att_too_big: "File too large (max 20 MB per file)", att_unsupported: "Unsupported binary file",
+    ctx_pop_title: "Context window", ctx_used: "Used", ctx_max: "Max", ctx_rem: "Remaining", ctx_cached_lbl: "Prefix cached", ctx_est: "(est.)",
     reasoning: "Reasoning", reasoning_sub: "Higher reasoning takes longer; Off answers directly.",
     eff_none: "Off", eff_low: "Low", eff_high: "High", eff_xhigh: "Max", eff_default: "Model default",
     temperature: "Temperature", temp_sub: "0 = greedy deterministic decoding",
@@ -550,7 +625,8 @@ const I18N = {
     show_think: "Show reasoning trace", show_think_sub: "Expanded while thinking, collapsed when done",
     preserve_think: "Preserve thinking history", preserve_think_sub: "Keep prior reasoning in multi-turn context when reasoning is on",
     reset_defaults: "Reset defaults",
-    hero_title: "Ask anything", hero_sub: "Running Qwen4-35B-A3B locally on your Mac with Sparrow — private and low-memory.",
+    hero_title: "Ask anything",
+    hero_sub: "This chat is for quick testing only and has no built-in Agent Harness. Connect Sparrow's API to DeepSeek Harness or another agent harness (such as Claude Code, OpenCode, or Codex) for a complete agent experience.",
     hero_loading: "Model is loading...", hero_unloaded: "Model is not loaded yet. Click Load in the top right.",
     thinking_live: "Thinking...", thinking_done: "Reasoning", sec: "s",
     err_not_loaded: "Model is not loaded yet", no_chat_save: "No conversation to export",
@@ -591,7 +667,8 @@ const I18N = {
     appearance: "Preferences", theme_label: "Theme", theme_sub: "Follow system light / dark mode by default",
     theme_auto: "System", theme_light: "Light", theme_dark: "Dark",
     lang_label: "Language", lang_sub: "Default English; switches immediately",
-    apikey_label: "API key", apikey_sub: "No key is required locally; clients may pass any non-empty string", not_required: "Not required",
+    apikey_label: "API key", apikey_sub: "Optional; configure below in Engine launch settings (blank = no auth required)", not_required: "Not required", key_enabled: "Custom key enabled",
+    cfg_apikey: "Custom API key (optional; visible ASCII, blank = no auth required)", cfg_apikey_ph: "Blank = no API key required", key_show: "Show", key_hide: "Hide", key_gen: "Generate", c_apikey: "API key",
     load_settings: "Engine launch settings", load_settings_sub: "Saved locally and applied on the next Load. Leave optional fields blank for defaults.",
     cfg_model: "Model ID (Hugging Face repo:variant or display name)",
     cfg_served_name: "API display model name (optional; comma-separated for extra aliases)",
@@ -677,7 +754,12 @@ const I18N = {
     nav_chat: "对话", nav_monitor: "监控", nav_about: "设置与关于",
     load: "加载", unload: "卸载", save: "保存", save_load: "保存并加载", save_reload: "保存并重新加载",
     chat_placeholder: "有问题，尽管问……", chat_settings: "对话设置", shift_enter: "Shift+Enter 换行",
-    new_chat: "新对话", save_chat: "导出对话（Markdown）", send: "发送", stop: "停止", close: "关闭",
+    new_chat: "新建对话", attach_files: "上传文件或图片", save_chat: "导出对话（Markdown）", send: "发送", stop: "停止", close: "关闭",
+    sb_empty: "暂无历史对话\n发送消息后会自动保存在这里", sb_untitled: "新对话", sb_msgs: "条消息", sb_del: "删除对话",
+    drop_title: "松开鼠标即可上传文件或图片", drop_sub: "支持图片、PDF、代码与文本文件（仅在「对话」页生效）",
+    att_vision_warn: "当前「设置与关于」中未开启视觉输入，发送图片/PDF 需先开启视觉输入。",
+    att_too_big: "单个文件超过 20 MB 限制", att_unsupported: "暂不支持该二进制文件格式",
+    ctx_pop_title: "当前上下文窗口", ctx_used: "已使用", ctx_max: "最大上限", ctx_rem: "剩余可用", ctx_cached_lbl: "前缀已缓存", ctx_est: "（估算）",
     reasoning: "思考强度", reasoning_sub: "思考越多回答越慢；关掉时直接回答。",
     eff_none: "关", eff_low: "低", eff_high: "高", eff_xhigh: "极高", eff_default: "模型默认",
     temperature: "温度", temp_sub: "0 = 确定性贪心解码（结果可复现）",
@@ -685,7 +767,8 @@ const I18N = {
     show_think: "显示思考过程", show_think_sub: "生成时展开，结束后折叠",
     preserve_think: "保留历史思考", preserve_think_sub: "开启思考模式时，在多轮对话中保留历史思考过程（且更利于前缀缓存复用）",
     reset_defaults: "恢复默认",
-    hero_title: "有问题，尽管问", hero_sub: "Sparrow 在你的 Mac 上本地低内存运行 Qwen4-35B-A3B，数据不出本机。",
+    hero_title: "有问题，尽管问",
+    hero_sub: "提示：当前聊天界面仅用于简单测试，不包含 Agent Harness 能力。如需完整的智能体体验，请将 Sparrow API 接入 DeepSeek Harness 或其他智能体 Harness（如 Claude Code、OpenCode、Codex 等）。",
     hero_loading: "模型正在加载……", hero_unloaded: "模型还没加载，点击右上角「加载」。",
     thinking_live: "正在思考……", thinking_done: "思考过程", sec: "秒",
     err_not_loaded: "模型还没加载", no_chat_save: "没有可导出的对话",
@@ -726,7 +809,8 @@ const I18N = {
     appearance: "界面偏好", theme_label: "主题", theme_sub: "默认跟随系统浅色 / 深色",
     theme_auto: "跟随系统", theme_light: "浅色", theme_dark: "深色",
     lang_label: "界面语言", lang_sub: "默认英文，支持随时一键切换中文",
-    apikey_label: "API Key", apikey_sub: "本地运行无需鉴权，客户端填任意非空字符串即可", not_required: "不需要",
+    apikey_label: "API Key", apikey_sub: "可选，在下方「引擎加载设置」中自定义（留空则无需鉴权）", not_required: "不需要（未设置）", key_enabled: "已启用自定义 Key",
+    cfg_apikey: "自定义 API Key（可选；仅限可见 ASCII 字符，留空 = 无需鉴权）", cfg_apikey_ph: "留空 = 无需 API Key（默认）", key_show: "显示", key_hide: "隐藏", key_gen: "生成", c_apikey: "API Key",
     load_settings: "引擎加载设置", load_settings_sub: "保存在本地 panel/settings.json，下次加载生效；可选项留空即用默认值。",
     cfg_model: "模型名（Hugging Face repo:variant 或展示名）",
     cfg_served_name: "API 显示的模型名称（可选；留空则用上方模型 ID，逗号分隔可填多个别名）",
@@ -828,9 +912,12 @@ function applyLang() {
   });
   $("input").placeholder = T("chat_placeholder");
   if ($("cServedName")) $("cServedName").placeholder = T("cfg_served_ph");
+  if ($("cApiKey")) $("cApiKey").placeholder = T("cfg_apikey_ph");
+  if ($("toggleApiKey")) $("toggleApiKey").textContent = $("cApiKey").type === "text" ? T("key_hide") : T("key_show");
   if ($("obModelDir")) $("obModelDir").placeholder = T("ob_ph_model");
   if ($("obDraftDir")) $("obDraftDir").placeholder = T("ob_ph_draft");
   $("newChat").title = T("new_chat");
+  if ($("attachBtn")) $("attachBtn").title = T("attach_files");
   $("saveChat").title = T("save_chat");
   $("closeDrawer").title = T("close");
   $("reqHead").innerHTML = T("req_cols").map(c => `<th>${esc(c)}</th>`).join("");
@@ -842,7 +929,10 @@ function applyLang() {
   syncDrawer();
   setSending(!!ctrl);
   render();
+  renderSidebar();
+  renderAttachments();
   renderThread();
+  renderContextRing();
 }
 $("langBtn").onclick = () => { lang = lang === "en" ? "zh" : "en"; localStorage.setItem("lang", lang); applyLang(); };
 $("langSel").onchange = e => { lang = e.target.value; localStorage.setItem("lang", lang); applyLang(); };
@@ -897,13 +987,337 @@ $("mainBtn").onclick = async () => {
   toast(r.message); await tick();
 };
 
-/* ---------- chat ---------- */
+/* ---------- chat (conversations + attachments + context ring) ---------- */
 const CHAT_DEFAULTS = {effort: "none", temperature: 0.7, top_p: 0.95, top_k: 20, max_tokens: "", seed: "", show_think: true, preserve_thinking: true};
 let chatCfg = {...CHAT_DEFAULTS, ...JSON.parse(localStorage.getItem("chatCfg") || "{}")};
 if (chatCfg.effort === "medium") chatCfg.effort = "high";
-let msgs = JSON.parse(localStorage.getItem("chatMsgs") || "[]");
+
+let convs = [];
+let activeConvId = null;
+let msgs = [];
+let pendingAtts = [];
 let ctrl = null;
-const saveChat = () => localStorage.setItem("chatMsgs", JSON.stringify(msgs));
+
+function makeConvId() { return "c_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7); }
+function deriveTitle(messages) {
+  const first = (messages || []).find(m => m.role === "user");
+  if (!first) return "";
+  const raw = (first.content || "").trim() || (first.attachments && first.attachments.length ? first.attachments.map(a => a.name).join(", ") : "");
+  return raw.replace(/\s+/g, " ").slice(0, 38);
+}
+function loadConvs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem("sparrowConvs") || "null");
+    if (Array.isArray(raw)) convs = raw;
+  } catch { convs = []; }
+  if (!convs.length) {
+    try {
+      const legacy = JSON.parse(localStorage.getItem("chatMsgs") || "[]");
+      if (Array.isArray(legacy) && legacy.length) {
+        convs = [{id: makeConvId(), title: deriveTitle(legacy), createdAt: Date.now(), updatedAt: Date.now(), messages: legacy, usage: null}];
+      }
+    } catch {}
+  }
+  const savedActive = localStorage.getItem("sparrowActiveConv");
+  const found = convs.find(c => c.id === savedActive);
+  if (found) {
+    activeConvId = found.id;
+    msgs = found.messages || [];
+  } else if (convs.length) {
+    activeConvId = convs[0].id;
+    msgs = convs[0].messages || [];
+  } else {
+    activeConvId = null;
+    msgs = [];
+  }
+}
+function activeConv() { return convs.find(c => c.id === activeConvId) || null; }
+function compactMessagesForStorage(list) {
+  return (list || []).map(m => {
+    if (!m.attachments || !m.attachments.length) return m;
+    return {
+      ...m,
+      attachments: m.attachments.map(a => ({
+        name: a.name, kind: a.kind, mime: a.mime, size: a.size,
+        text: a.kind === "text" && a.text && a.text.length <= 24000 ? a.text : undefined,
+        thumb: a.thumb || undefined,
+      })),
+    };
+  });
+}
+function saveConvs() {
+  try {
+    const slim = convs.slice(0, 60).map(c => ({...c, messages: compactMessagesForStorage(c.messages)}));
+    localStorage.setItem("sparrowConvs", JSON.stringify(slim));
+    if (activeConvId) localStorage.setItem("sparrowActiveConv", activeConvId);
+    else localStorage.removeItem("sparrowActiveConv");
+  } catch {}
+}
+function ensureActiveConv() {
+  let c = activeConv();
+  if (!c) {
+    c = {id: makeConvId(), title: "", createdAt: Date.now(), updatedAt: Date.now(), messages: msgs, usage: null};
+    convs.unshift(c);
+    activeConvId = c.id;
+  }
+  return c;
+}
+function saveChat() {
+  const c = activeConv();
+  if (c) {
+    c.messages = msgs;
+    c.title = deriveTitle(msgs) || c.title;
+    c.updatedAt = Date.now();
+    convs.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  }
+  saveConvs();
+  renderSidebar();
+}
+function fmtConvTime(ts) {
+  if (!ts) return "";
+  const d = new Date(ts), now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toTimeString().slice(0, 5);
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+function renderSidebar() {
+  const el = $("convList");
+  if (!el) return;
+  if (!convs.length) {
+    el.innerHTML = `<div class="sb-empty">${esc(T("sb_empty")).replace(/\n/g, "<br>")}</div>`;
+    return;
+  }
+  el.innerHTML = convs.map(c => {
+    const title = c.title || T("sb_untitled");
+    const count = (c.messages || []).length;
+    const on = c.id === activeConvId ? " on" : "";
+    return `<div class="sb-item${on}" data-cid="${esc(c.id)}">
+      <div class="sb-meta">
+        <div class="sb-title">${esc(title)}</div>
+        <div class="sb-sub">${count} ${esc(T("sb_msgs"))}${c.updatedAt ? " · " + esc(fmtConvTime(c.updatedAt)) : ""}</div>
+      </div>
+      <button type="button" class="sb-del" data-del-cid="${esc(c.id)}" title="${esc(T("sb_del"))}" aria-label="${esc(T("sb_del"))}"><svg class="i" style="width:14px;height:14px"><use href="#i-trash"/></svg></button>
+    </div>`;
+  }).join("");
+}
+$("convList").onclick = e => {
+  const del = e.target.closest("[data-del-cid]");
+  if (del) {
+    e.stopPropagation();
+    const id = del.dataset.delCid;
+    if (id === activeConvId && ctrl) ctrl.abort();
+    convs = convs.filter(c => c.id !== id);
+    if (activeConvId === id) {
+      if (convs.length) { activeConvId = convs[0].id; msgs = convs[0].messages || []; }
+      else { activeConvId = null; msgs = []; }
+      pendingAtts = [];
+    }
+    saveConvs(); renderSidebar(); renderAttachments(); renderThread(); renderContextRing();
+    return;
+  }
+  const item = e.target.closest("[data-cid]");
+  if (!item) return;
+  const id = item.dataset.cid;
+  if (id === activeConvId) return;
+  if (ctrl) ctrl.abort();
+  const c = convs.find(x => x.id === id);
+  if (!c) return;
+  activeConvId = c.id;
+  msgs = c.messages || [];
+  pendingAtts = [];
+  saveConvs(); renderSidebar(); renderAttachments(); renderThread(); renderContextRing(); scrollDown(true);
+};
+
+/* ---------- file & image attachments (button + Chat-only drag & drop + paste) ---------- */
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+const TEXT_EXTS = new Set(["txt","md","markdown","json","csv","tsv","xml","yaml","yml","toml","ini","cfg","conf","log","py","js","mjs","cjs","ts","tsx","jsx","html","htm","css","scss","less","c","cc","cpp","cxx","h","hpp","mm","m","swift","rs","go","java","kt","kts","rb","php","sh","bash","zsh","fish","sql","diff","patch","cmake","makefile","dockerfile","env","gitignore","tex","bib","r","lua","zig","metal"]);
+function fmtSize(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  return (n / (1024 * 1024)).toFixed(1) + " MB";
+}
+function isTextFile(file) {
+  if (file.type && (file.type.startsWith("text/") || ["application/json","application/xml","application/javascript","application/x-yaml","application/toml"].includes(file.type))) return true;
+  const ext = (file.name.split(".").pop() || "").toLowerCase();
+  return TEXT_EXTS.has(ext) || /^(makefile|dockerfile|readme|license)$/i.test(file.name);
+}
+function makeThumbnail(dataUrl) {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 180;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const cv = document.createElement("canvas");
+      cv.width = Math.max(1, Math.round(img.width * scale));
+      cv.height = Math.max(1, Math.round(img.height * scale));
+      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      try { resolve(cv.toDataURL("image/jpeg", 0.72)); } catch { resolve(""); }
+    };
+    img.onerror = () => resolve("");
+    img.src = dataUrl;
+  });
+}
+async function addFiles(fileList) {
+  if (!fileList || !fileList.length) return;
+  for (const file of Array.from(fileList)) {
+    if (file.size > MAX_FILE_BYTES) { toast(`${file.name}: ${T("att_too_big")}`); continue; }
+    const isImg = (file.type || "").startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name);
+    const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+    if (isImg) {
+      const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(file); });
+      const thumb = await makeThumbnail(dataUrl);
+      pendingAtts.push({id: makeConvId(), kind: "image", name: file.name, mime: file.type || "image/png", size: file.size, dataUrl, thumb});
+    } else if (isPdf) {
+      const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(file); });
+      pendingAtts.push({id: makeConvId(), kind: "pdf", name: file.name, mime: "application/pdf", size: file.size, dataUrl});
+    } else if (isTextFile(file)) {
+      const text = await file.text();
+      pendingAtts.push({id: makeConvId(), kind: "text", name: file.name, mime: file.type || "text/plain", size: file.size, text});
+    } else {
+      // Try UTF-8 text decode if small and mostly printable, else reject cleanly
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf.slice(0, Math.min(buf.byteLength, 8192)));
+      let nul = 0; for (let i = 0; i < bytes.length; i++) if (bytes[i] === 0) nul++;
+      if (nul === 0 && file.size <= 2 * 1024 * 1024) {
+        const text = new TextDecoder("utf-8", {fatal: false}).decode(buf);
+        pendingAtts.push({id: makeConvId(), kind: "text", name: file.name, mime: "text/plain", size: file.size, text});
+      } else {
+        toast(`${file.name}: ${T("att_unsupported")}`);
+      }
+    }
+  }
+  renderAttachments();
+  renderContextRing();
+}
+function renderAttachments() {
+  const el = $("attList");
+  if (!el) return;
+  if (!pendingAtts.length) { el.innerHTML = ""; return; }
+  const visionOn = Boolean(S && ((S.engine && S.engine.config) || S.settings || {}).vision);
+  const needsVision = pendingAtts.some(a => a.kind === "image" || a.kind === "pdf");
+  el.innerHTML = pendingAtts.map(a => {
+    const icon = a.kind === "image" && (a.thumb || a.dataUrl)
+      ? `<img class="att-thumb" src="${a.thumb || a.dataUrl}" alt="">`
+      : `<svg class="i" style="width:15px;height:15px;flex:none;color:var(--muted)"><use href="#i-file"/></svg>`;
+    return `<span class="att-chip">${icon}<span class="att-name" title="${esc(a.name)}">${esc(a.name)}</span><span class="att-size">${esc(fmtSize(a.size))}</span><button type="button" class="att-rm" data-rm-att="${esc(a.id)}" aria-label="Remove">×</button></span>`;
+  }).join("") + (needsVision && !visionOn ? `<div class="att-warn">⚠ ${esc(T("att_vision_warn"))}</div>` : "");
+}
+$("attList").onclick = e => {
+  const b = e.target.closest("[data-rm-att]");
+  if (!b) return;
+  pendingAtts = pendingAtts.filter(a => a.id !== b.dataset.rmAtt);
+  renderAttachments();
+  renderContextRing();
+};
+$("attachBtn").onclick = () => $("fileInput").click();
+$("fileInput").onchange = async e => { await addFiles(e.target.files); e.target.value = ""; };
+$("input").addEventListener("paste", e => {
+  const files = e.clipboardData && e.clipboardData.files;
+  if (files && files.length) { e.preventDefault(); addFiles(files); }
+});
+
+/* Strictly Chat-only window drag-and-drop upload */
+let dragDepth = 0;
+function isChatDropAllowed() {
+  return $("chat").classList.contains("on") && !$("obWrap").classList.contains("on");
+}
+function hasDraggedFiles(e) {
+  const types = e.dataTransfer && e.dataTransfer.types;
+  return Boolean(types && Array.from(types).includes("Files"));
+}
+window.addEventListener("dragenter", e => {
+  if (!hasDraggedFiles(e)) return;
+  e.preventDefault();
+  if (!isChatDropAllowed()) return;
+  dragDepth++;
+  $("dropMask").classList.add("on");
+});
+window.addEventListener("dragover", e => {
+  if (!hasDraggedFiles(e)) return;
+  e.preventDefault();
+  if (isChatDropAllowed()) {
+    e.dataTransfer.dropEffect = "copy";
+    $("dropMask").classList.add("on");
+  } else {
+    e.dataTransfer.dropEffect = "none";
+    $("dropMask").classList.remove("on");
+  }
+});
+window.addEventListener("dragleave", e => {
+  if (!hasDraggedFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) $("dropMask").classList.remove("on");
+});
+window.addEventListener("drop", e => {
+  if (!hasDraggedFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
+  $("dropMask").classList.remove("on");
+  if (!isChatDropAllowed()) return;
+  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+    addFiles(e.dataTransfer.files);
+  }
+});
+
+/* ---------- Codex-style context usage circle ---------- */
+function parseContextTokens(str) {
+  if (!str) return 98304;
+  const m = String(str).trim().toUpperCase().match(/^(\d+)([KM])?$/);
+  if (!m) return 98304;
+  const n = Number(m[1]);
+  return m[2] === "M" ? n * 1024 * 1024 : m[2] === "K" ? n * 1024 : n;
+}
+function estimateDraftTokens() {
+  let chars = ($("input") ? $("input").value.length : 0);
+  let extra = 0;
+  for (const a of pendingAtts) {
+    if (a.kind === "text" && a.text) chars += a.text.length + a.name.length + 32;
+    else if (a.kind === "image") extra += 768;
+    else if (a.kind === "pdf") extra += 1536;
+  }
+  return Math.ceil(chars / 3) + extra;
+}
+function estimateHistoryTokens(list) {
+  let chars = 0, extra = 0;
+  for (const m of (list || [])) {
+    if (m.error) continue;
+    chars += (m.content || "").length + (m.reasoning || "").length;
+    for (const a of (m.attachments || [])) {
+      if (a.kind === "text" && a.text) chars += a.text.length;
+      else if (a.kind === "image") extra += 768;
+      else if (a.kind === "pdf") extra += 1536;
+    }
+  }
+  return Math.ceil(chars / 3) + extra;
+}
+function renderContextRing() {
+  const arc = $("ctxRingArc"), txt = $("ctxRingTxt"), pop = $("ctxPop");
+  if (!arc || !txt || !pop) return;
+  const st = S && S.status;
+  const cfg = (S && ((S.engine && S.engine.config) || S.settings)) || {context: "96K"};
+  const maxCtx = (st && st.context_tokens) || parseContextTokens(cfg.context);
+  const conv = activeConv();
+  const u = conv && conv.usage;
+  const draftEst = estimateDraftTokens();
+  const exactBase = u ? ((u.prompt_tokens || 0) + (u.completion_tokens || 0)) : 0;
+  const isEstimated = !u && (msgs.length > 0 || draftEst > 0);
+  const used = (u ? exactBase : estimateHistoryTokens(msgs)) + draftEst;
+  const frac = maxCtx > 0 ? Math.max(0, Math.min(1, used / maxCtx)) : 0;
+  const pct = frac * 100;
+  const C = 2 * Math.PI * 7.5; // 47.1239
+  arc.setAttribute("stroke-dasharray", C.toFixed(2));
+  arc.setAttribute("stroke-dashoffset", (C * (1 - frac)).toFixed(2));
+  arc.setAttribute("stroke", pct >= 90 ? "var(--bad)" : pct >= 75 ? "var(--warn)" : "var(--accent)");
+  txt.textContent = pct > 0 && pct < 1 ? "<1%" : `${Math.round(pct)}%`;
+  const rem = Math.max(0, maxCtx - used);
+  const cachedTok = u && u.cached_tokens ? u.cached_tokens : 0;
+  pop.innerHTML = `<div class="ctx-pop-title">${esc(T("ctx_pop_title"))}</div>
+    <div class="ctx-pop-row"><span>${esc(T("ctx_used"))}${isEstimated ? " " + esc(T("ctx_est")) : ""}</span><b>${fmt(used)} tok (${pct < 1 && pct > 0 ? "<1" : Math.round(pct)}%)</b></div>
+    <div class="ctx-pop-row"><span>${esc(T("ctx_max"))}</span><b>${kfmt(maxCtx)} (${fmt(maxCtx)})</b></div>
+    <div class="ctx-pop-row"><span>${esc(T("ctx_rem"))}</span><b>${fmt(rem)} tok</b></div>` +
+    (cachedTok ? `<div class="ctx-pop-row"><span>${esc(T("ctx_cached_lbl"))}</span><b>${fmt(cachedTok)} tok</b></div>` : "");
+}
+
+loadConvs();
 
 function syncDrawer() {
   document.querySelectorAll("#effortSeg button").forEach(b => b.classList.toggle("on", b.dataset.v === chatCfg.effort));
@@ -949,11 +1363,20 @@ function renderThread() {
   const t = $("thread");
   if (!msgs.length) {
     const warn = S && !usable() ? `<p class="warn">${S.engine.state === "loading" ? T("hero_loading") : T("hero_unloaded")}</p>` : "";
-    t.innerHTML = `<div class="hero"><h1>${esc(T("hero_title"))}</h1><p>${esc(T("hero_sub"))}</p>${warn}</div>`;
+    t.innerHTML = `<div class="hero"><h1>${esc(T("hero_title"))}</h1><div class="hero-notice">${esc(T("hero_sub"))}</div>${warn}</div>`;
     return;
   }
   t.innerHTML = msgs.map((m, i) => {
-    if (m.role === "user") return `<div class="msg user"><div class="bubble">${esc(m.content)}</div></div>`;
+    if (m.role === "user") {
+      const atts = m.attachments && m.attachments.length
+        ? `<div class="msg-atts">${m.attachments.map(a =>
+            a.kind === "image" && (a.thumb || a.dataUrl)
+              ? `<img class="msg-att-img" src="${a.thumb || a.dataUrl}" alt="${esc(a.name)}" title="${esc(a.name)}">`
+              : `<span class="msg-att-file"><svg class="i" style="width:13px;height:13px"><use href="#i-file"/></svg>${esc(a.name)}</span>`
+          ).join("")}</div>`
+        : "";
+      return `<div class="msg user"><div class="bubble">${atts}${esc(m.content || "")}</div></div>`;
+    }
     const live = ctrl && i === msgs.length - 1;
     const label = live && !m.content ? T("thinking_live") : `${T("thinking_done")}${m.reasoning_s ? ` (${m.reasoning_s.toFixed(1)} ${T("sec")})` : ""}`;
     const think = m.reasoning && (chatCfg.show_think || !live) ? `<details class="think" ${live && chatCfg.show_think && !m.content ? "open" : ""}><summary>${esc(label)}</summary><div class="tbody">${esc(m.reasoning)}</div></details>` : "";
@@ -964,17 +1387,45 @@ function renderThread() {
 function scrollDown(force) { const b = $("msgs"); if (force || b.scrollHeight - b.scrollTop - b.clientHeight < 160) b.scrollTop = b.scrollHeight; }
 function setSending(on) { const b = $("sendBtn"); b.classList.toggle("stop", on); b.title = on ? T("stop") : T("send"); b.setAttribute("aria-label", b.title); b.innerHTML = `<svg class="i"><use href="#i-${on ? "stop" : "send"}"/></svg>`; }
 
+function buildApiUserContent(m) {
+  const atts = m.attachments || [];
+  let text = m.content || "";
+  const textBlocks = [];
+  const mediaParts = [];
+  for (const a of atts) {
+    if (a.kind === "text" && a.text != null) {
+      textBlocks.push(`<file name="${a.name}">\n${a.text}\n</file>`);
+    } else if (a.kind === "image" && a.dataUrl) {
+      mediaParts.push({type: "image_url", image_url: {url: a.dataUrl}});
+    } else if (a.kind === "pdf" && a.dataUrl) {
+      mediaParts.push({type: "file", file: {file_data: a.dataUrl}});
+    }
+  }
+  const combinedText = [textBlocks.join("\n\n"), text].filter(Boolean).join("\n\n");
+  if (!mediaParts.length) return combinedText || " ";
+  const parts = [];
+  if (combinedText) parts.push({type: "text", text: combinedText});
+  parts.push(...mediaParts);
+  return parts;
+}
+
 async function send() {
   if (ctrl) { ctrl.abort(); return; }
-  const text = $("input").value.trim(); if (!text) return;
+  const text = $("input").value.trim();
+  if (!text && !pendingAtts.length) return;
   if (!usable()) { toast(T("err_not_loaded")); return; }
-  $("input").value = ""; autosize();
-  msgs.push({role: "user", content: text});
+  const conv = ensureActiveConv();
+  const atts = pendingAtts.slice();
+  pendingAtts = [];
+  $("input").value = ""; autosize(); renderAttachments();
+  const userMsg = {role: "user", content: text};
+  if (atts.length) userMsg.attachments = atts;
+  msgs.push(userMsg);
   const a = {role: "assistant", content: "", reasoning: ""}; msgs.push(a); saveChat();
-  ctrl = new AbortController(); setSending(true); renderThread(); scrollDown(true);
+  ctrl = new AbortController(); setSending(true); renderThread(); renderContextRing(); scrollDown(true);
   const keepThink = chatCfg.effort !== "none" && chatCfg.preserve_thinking !== false;
   const body = {messages: msgs.slice(0, -1).filter(m => !m.error).map(m => {
-    const item = {role: m.role, content: m.content};
+    const item = {role: m.role, content: m.role === "user" ? buildApiUserContent(m) : m.content};
     if (keepThink && m.role === "assistant" && m.reasoning) item.reasoning_content = m.reasoning;
     return item;
   }), reasoning_effort: chatCfg.effort, preserve_thinking: keepThink,
@@ -1011,19 +1462,31 @@ async function send() {
   }
   const t1 = performance.now();
   if (tThinkEnd && tFirst) a.reasoning_s = (tThinkEnd - tFirst) / 1000;
+  if (usage) {
+    conv.usage = {
+      prompt_tokens: usage.prompt_tokens || 0,
+      completion_tokens: usage.completion_tokens || 0,
+      total_tokens: usage.total_tokens || ((usage.prompt_tokens || 0) + (usage.completion_tokens || 0)),
+      cached_tokens: (usage.prompt_tokens_details && usage.prompt_tokens_details.cached_tokens) || 0,
+    };
+  }
   if (!a.error) {
     const n = usage ? usage.completion_tokens : null, ttft = tFirst ? (tFirst - t0) / 1000 : null;
     const tps = n && tFirst && t1 > tFirst ? n / ((t1 - tFirst) / 1000) : null;
     a.meta = [n != null ? `${n} tok` : null, ttft != null ? `${T("ttft")} ${ttft.toFixed(1)}${T("sec")}` : null, tps ? `${tps.toFixed(1)} tok/s` : null,
               a.stopped ? T("stopped") : finish === "length" ? T("hit_limit") : null].filter(Boolean).join(" · ");
   }
-  ctrl = null; setSending(false); saveChat(); renderThread(); scrollDown(); tick();
+  ctrl = null; setSending(false); saveChat(); renderThread(); renderContextRing(); scrollDown(); tick();
 }
 $("composer").addEventListener("submit", e => { e.preventDefault(); send(); });
 function autosize() { const t = $("input"); t.style.height = "auto"; t.style.height = Math.min(240, t.scrollHeight) + "px"; }
-$("input").addEventListener("input", autosize);
+$("input").addEventListener("input", () => { autosize(); renderContextRing(); });
 $("input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
-$("newChat").onclick = () => { if (ctrl) ctrl.abort(); msgs = []; saveChat(); renderThread(); $("input").focus(); };
+$("newChat").onclick = () => {
+  if (ctrl) ctrl.abort();
+  activeConvId = null; msgs = []; pendingAtts = [];
+  saveConvs(); renderSidebar(); renderAttachments(); renderThread(); renderContextRing(); $("input").focus();
+};
 $("saveChat").onclick = () => {
   if (!msgs.length) { toast(T("no_chat_save")); return; }
   const text = msgs.map(m => m.role === "user" ? `## User\n\n${m.content}` : `## Sparrow\n\n${m.content}${m.meta ? `\n\n_${m.meta}_` : ""}`).join("\n\n");
@@ -1222,11 +1685,25 @@ function fillCfg() {
   $("cKvFmt").value = s.kv_format || "int8";
   $("cPcache").value = s.persistent_cache === false ? "0" : "1";
   $("cVision").value = s.vision ? "1" : "0"; $("cMmproj").value = s.mmproj || "";
-  $("cContext").value = s.context; $("cPort").value = s.port; $("cManual").value = s.manual_memory;
+  $("cContext").value = s.context; $("cPort").value = s.port; $("cApiKey").value = s.api_key || ""; $("cManual").value = s.manual_memory;
   $("cEffort").value = s.default_effort || ""; $("cBudget").value = s.thinking_budget || ""; $("cIdle").value = s.idle_release || "";
   memMode = s.memory === "auto" ? "auto" : "manual";
   syncMemSeg(); syncDeltaSeg(); syncVisionRow(); cfgDirty = false;
 }
+$("toggleApiKey").onclick = () => {
+  const inp = $("cApiKey");
+  inp.type = inp.type === "password" ? "text" : "password";
+  $("toggleApiKey").textContent = inp.type === "text" ? T("key_hide") : T("key_show");
+};
+$("genApiKey").onclick = () => {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  $("cApiKey").value = "sk-sparrow-" + hex.slice(0, 32);
+  $("cApiKey").type = "text";
+  $("toggleApiKey").textContent = T("key_hide");
+  cfgDirty = true;
+};
 function cfgBody() {
   return {
     model: $("cModel").value.trim(), served_model_name: $("cServedName").value.trim(), model_dir: $("cModelDir").value.trim(), draft_model: $("cDraft").value.trim(),
@@ -1237,7 +1714,7 @@ function cfgBody() {
     kv_format: $("cKvFmt").value || "int8",
     persistent_cache: $("cPcache").value === "1",
     memory: memMode, manual_memory: $("cManual").value.trim(),
-    context: $("cContext").value.trim().toUpperCase(), port: Number($("cPort").value),
+    context: $("cContext").value.trim().toUpperCase(), port: Number($("cPort").value), api_key: $("cApiKey").value.trim(),
     default_effort: $("cEffort").value, thinking_budget: $("cBudget").value.trim(), idle_release: $("cIdle").value.trim(),
   };
 }
@@ -1282,10 +1759,15 @@ function renderAbout() {
     row(T("m_reclaim"), `${fmt(h.reclaimable_mib)} MiB (macOS reserve: ${h.reserve_mib} MiB)`),
     row(T("m_swap"), `${fmt(h.swap_used_mib / 1024, 1)} / ${fmt(h.swap_total_mib / 1024, 1)} GB`),
   ].join("");
+  const activeKey = cfg.api_key || "";
+  if ($("apiKeyPrefVal")) $("apiKeyPrefVal").textContent = activeKey ? T("key_enabled") : T("not_required");
+  const maskedKey = activeKey ? (activeKey.length > 12 ? activeKey.slice(0, 8) + "••••" + activeKey.slice(-4) : "••••••••") : "";
+  const keyCopyBtn = activeKey ? `<span class="copy">${esc(maskedKey)}<button title="${esc(T("copy_lbl"))}" data-copy="${esc(activeKey)}"><svg class="i"><use href="#i-copy"/></svg></button></span>` : esc(T("not_required"));
   $("infoConn").innerHTML = [
     row(T("c_oai"), copyBtn(base + "/v1")),
     row(T("c_ant"), copyBtn(base)),
     row(T("c_mname"), copyBtn(apiModel)),
+    row(T("c_apikey"), keyCopyBtn),
     row(T("c_builtin"), `<a href="${base}/" target="_blank" style="color:var(--accent)">${base}/</a>`),
     row(T("c_local"), esc(T("c_local_val"))),
   ].join("");
@@ -1443,7 +1925,10 @@ function render() {
   $("sendBtn").disabled = !ctrl && !usable();
   if ($("monitor").classList.contains("on")) renderMonitor();
   if ($("about").classList.contains("on")) renderAbout();
-  if ($("chat").classList.contains("on") && !msgs.length) renderThread();
+  if ($("chat").classList.contains("on")) {
+    renderContextRing();
+    if (!msgs.length) renderThread();
+  }
 }
 async function tick() {
   try { S = await (await fetch("/api/state")).json(); render(); renderLogs(); }
