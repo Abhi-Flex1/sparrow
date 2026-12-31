@@ -37,7 +37,7 @@ Usage:
       Start the OpenAI/Anthropic-compatible inference server directly.
       Example (16GB Mac, 96K context):
         SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
-        ./sparrow serve --model unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS \
+        ./sparrow serve --model unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS \
           --language-only --max-memory 7424M --max-context 96K \
           --max-concurrent-requests 1
 

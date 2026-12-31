@@ -37,7 +37,7 @@ if RELEASE_FILE.is_file():
         pass
 
 ENGINE_EXE = os.environ.get("SPARROW_EXE", str(ROOT / "sparrow"))
-DEFAULT_MODEL = os.environ.get("SPARROW_MODEL", "unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS")
+DEFAULT_MODEL = os.environ.get("SPARROW_MODEL", "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS")
 DEFAULT_MODEL_DIR = os.environ.get("SPARROW_MODEL_DIR", "")
 DEFAULT_DRAFT_MODEL = os.environ.get("SPARROW_DRAFT_MODEL", "")
 DEFAULT_MMPROJ = os.environ.get("SPARROW_MMPROJ", "")
@@ -910,8 +910,8 @@ def do_unload():
 def summarize(st):
     if not st:
         return None
-    g, a, se = st.get("memory_governor", {}), st.get("memory_actual", {}), st.get("streamed_experts", {})
-    d, p = se.get("decode", {}), se.get("prefill", {})
+    g, a, se = st.get("memory_governor") or {}, st.get("memory_actual") or {}, st.get("streamed_experts") or {}
+    d, p = se.get("decode") or {}, se.get("prefill") or {}
     return {
         "ready": st.get("ready"),
         "pressure": st.get("memory_pressure"),
@@ -930,7 +930,7 @@ def summarize(st):
         "prefill_read_bytes": p.get("read_bytes"),
         "requests": st.get("requests"),
         "active": len(st.get("active_requests") or []),
-        "ttft_p50_ms": (st.get("metrics", {}).get("ttft_ms") or {}).get("p50"),
+        "ttft_p50_ms": ((st.get("metrics") or {}).get("ttft_ms") or {}).get("p50"),
         "disk_used_bytes": (st.get("disk") or {}).get("used_bytes"),
         "kv_pages_active": (st.get("kv") or {}).get("pages_active"),
         "instance": st.get("instance"),

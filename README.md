@@ -118,7 +118,7 @@ Using Hugging Face auto-download (automatically fetches the matching DFlash2 dra
 ```bash
 SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
 ./sparrow serve \
-  --model unsloth/Qwen4-35B-A3B-GGUF:IQ2_XS \
+  --model unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS \
   --language-only \
   --max-memory 7424M \
   --max-concurrent-requests 1 \
