@@ -27,8 +27,9 @@ sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 import memory  # noqa: E402
 import agents  # noqa: E402
+import updater  # noqa: E402
 
-SPARROW_VERSION = "1.9.3-sparrow.2"
+SPARROW_VERSION = "1.0.0"
 RELEASE_FILE = ROOT / "release.json"
 if RELEASE_FILE.is_file():
     try:
@@ -46,6 +47,7 @@ CONTEXTS = ["16K", "32K", "64K", "96K", "128K", "256K"]
 DATA_DIR = Path(os.environ["SPARROW_DATA_DIR"]).expanduser() if os.environ.get("SPARROW_DATA_DIR") else None
 SETTINGS = (DATA_DIR / "settings.json") if DATA_DIR else (HERE / "settings.json")
 LOG_DIR = (DATA_DIR / "logs") if DATA_DIR else (ROOT / "logs")
+UPDATES_DIR = (DATA_DIR / "updates") if DATA_DIR else (ROOT / "updates")
 DEFAULTS = {
     "model": DEFAULT_MODEL,
     "served_model_name": "",
@@ -68,6 +70,10 @@ DEFAULTS = {
     "ahead_cap": 1,
     "vision": False,
     "onboarded": False,
+    "auto_check_updates": True,
+    "auto_download_updates": False,
+    "skipped_update_version": "",
+    "last_update_check_ts": 0.0,
 }
 EFFORTS = ["", "none", "low", "high", "xhigh"]
 KV_FORMATS = ["int8", "nvfp4", "bf16", "q4_gs32_zpf16"]
@@ -1077,6 +1083,7 @@ def state_json():
             "sys": dict(sysinfo),
             "panel_started": PANEL_STARTED,
             "download": {k: v for k, v in download.items() if k not in ("proc", "repos_seen")},
+            "update": update_mgr.compact_snapshot(),
             "needs_onboarding": (
                 not bool(s.get("onboarded"))
                 and e["state"] == "unloaded"
@@ -1103,6 +1110,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, (HERE / "index.html").read_bytes(), "text/html")
         if path == "/api/state":
             return self.send(200, state_json())
+        if path == "/api/update":
+            return self.send(200, update_mgr.snapshot())
         if path == "/api/logs":
             with lock:
                 return self.send(200, {"lines": list(log_ring)})
@@ -1205,6 +1214,30 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/cancel-download":
             ok, freed, msg = do_cancel_download()
             return self.send(200 if ok else 409, {"ok": ok, "cleaned_bytes": freed, "message": msg})
+        if self.path == "/api/update/check":
+            ok, snap = update_mgr.check(manual=bool(body.get("manual", True)))
+            return self.send(200 if ok else 502, {"ok": ok, "update": snap, "message": snap.get("error") or ""})
+        if self.path == "/api/update/download":
+            ok, msg = update_mgr.start_download()
+            return self.send(200 if ok else 409, {"ok": ok, "message": msg, "update": update_mgr.snapshot()})
+        if self.path == "/api/update/cancel":
+            ok, msg = update_mgr.cancel_download()
+            return self.send(200 if ok else 409, {"ok": ok, "message": msg, "update": update_mgr.snapshot()})
+        if self.path == "/api/update/install":
+            ok, msg = update_mgr.start_install()
+            return self.send(200 if ok else 409, {"ok": ok, "message": msg, "relaunching": ok, "update": update_mgr.snapshot()})
+        if self.path == "/api/update/skip":
+            snap = update_mgr.skip_version(str(body.get("version") or ""))
+            return self.send(200, {"ok": True, "update": snap})
+        if self.path == "/api/update/prefs":
+            with lock:
+                s = load_settings()
+                if "auto_check_updates" in body:
+                    s["auto_check_updates"] = bool(body["auto_check_updates"])
+                if "auto_download_updates" in body:
+                    s["auto_download_updates"] = bool(body["auto_download_updates"])
+                save_settings(s)
+            return self.send(200, {"ok": True, "update": update_mgr.snapshot()})
         self.send(404, {"ok": False, "message": "not found"})
 
     def proxy_chat(self, body):
@@ -1257,6 +1290,15 @@ class Handler(BaseHTTPRequestHandler):
 PANEL_PORT = 8787
 PANEL_STARTED = time.time()
 
+update_mgr = updater.UpdateManager(
+    current_version=SPARROW_VERSION,
+    updates_dir=UPDATES_DIR,
+    log_fn=add_log,
+    unload_engine_fn=do_unload,
+    load_settings_fn=load_settings,
+    save_settings_fn=save_settings,
+)
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     if "--port" in args:
@@ -1265,6 +1307,7 @@ if __name__ == "__main__":
     srv = ThreadingHTTPServer(("127.0.0.1", PANEL_PORT), Handler)
     threading.Thread(target=sampler, daemon=True).start()
     threading.Thread(target=sys_sampler, daemon=True).start()
+    update_mgr.maybe_auto_check_on_startup()
     print(
         f"Sparrow panel: http://127.0.0.1:{PANEL_PORT}  "
         f"(Ctrl-C to quit{'' if keep else '; unloads the engine it started'})",

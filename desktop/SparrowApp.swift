@@ -25,12 +25,20 @@ private struct PanelStateResponse: Decodable {
         let percent: Double?
         let repo: String?
     }
+    struct Update: Decodable {
+        let state: String?
+        let has_update: Bool?
+        let is_skipped: Bool?
+        let latest_version: String?
+        let downloaded: Bool?
+    }
     let version: String?
     let model: String?
     let api_model: String?
     let engine: Engine?
     let status: Status?
     let download: Download?
+    let update: Update?
 }
 
 @MainActor
@@ -44,6 +52,7 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var menuMetricsItem: NSMenuItem!
     private var menuToggleLoadItem: NSMenuItem!
     private var menuCopyApiItem: NSMenuItem!
+    private var menuUpdateItem: NSMenuItem!
 
     private var panelProcess: Process?
     private var panelPort: Int = 8787
@@ -104,6 +113,7 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "Sparrow")
         appMenu.addItem(withTitle: "About Sparrow", action: #selector(openSettingsTab), keyEquivalent: "")
+        appMenu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Sparrow", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Quit Sparrow", action: #selector(quitApp), keyEquivalent: "q")
@@ -167,6 +177,8 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         menuCopyApiItem = NSMenuItem(title: "Copy OpenAI API URL", action: #selector(copyApiUrl), keyEquivalent: "")
         statusMenu.addItem(menuCopyApiItem)
         statusMenu.addItem(withTitle: "Open in Browser", action: #selector(openInBrowser), keyEquivalent: "")
+        menuUpdateItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        statusMenu.addItem(menuUpdateItem)
         statusMenu.addItem(.separator())
         statusMenu.addItem(withTitle: "Quit Sparrow", action: #selector(quitApp), keyEquivalent: "q")
 
@@ -222,6 +234,7 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.userContentController.add(self, name: "windowDrag")
+        config.userContentController.add(self, name: "appControl")
         // Inject macos-app class (traffic-light inset) and native header drag / double-click zoom bridge.
         let dragJS = """
         document.documentElement.classList.add('macos-app');
@@ -232,8 +245,8 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
           if (t.closest('button, a, input, select, textarea, label, summary, [role="button"]')) return;
           var inHeader = Boolean(t.closest('header.top'));
           var inBoot = Boolean(document.body && document.body.dataset.bootSplash === '1');
-          var inObBackdrop = Boolean(t.classList && t.classList.contains('ob-wrap'));
-          var inTopStrip = e.clientY <= 38 && !t.closest('.ob-card, .drawer');
+          var inObBackdrop = Boolean(t.classList && (t.classList.contains('ob-wrap') || t.classList.contains('upd-wrap')));
+          var inTopStrip = e.clientY <= 38 && !t.closest('.ob-card, .upd-card, .drawer');
           if (!inHeader && !inBoot && !inObBackdrop && !inTopStrip) return;
           e.preventDefault();
           try {
@@ -346,6 +359,8 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         var env = ProcessInfo.processInfo.environment
         env["SPARROW_DATA_DIR"] = appSupport.path
         env["SPARROW_EXE"] = sparrowExe
+        env["SPARROW_APP_BUNDLE"] = Bundle.main.bundlePath
+        env["SPARROW_APP_PID"] = String(ProcessInfo.processInfo.processIdentifier)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         // Ensure standard Homebrew & system PATHs are visible if needed.
         let basePath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -502,6 +517,11 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let isActive = (state == "ready" || state == "loading" || state == "error")
         menuToggleLoadItem.title = isActive ? "Unload Model" : "Load Model"
         menuCopyApiItem.title = "Copy API URL (127.0.0.1:\(apiPort)/v1)"
+        if let upd = s.update, upd.has_update == true, upd.is_skipped != true, let ver = upd.latest_version, !ver.isEmpty {
+            menuUpdateItem.title = upd.downloaded == true ? "Install Update (v\(ver))…" : "Update Available (v\(ver))…"
+        } else {
+            menuUpdateItem.title = "Check for Updates…"
+        }
     }
 
     // MARK: - Menu Actions
@@ -514,6 +534,11 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func openSettingsTab() {
         showWindow()
         webView.evaluateJavaScript("if (typeof show === 'function') show('about');", completionHandler: nil)
+    }
+
+    @objc private func checkForUpdates() {
+        showWindow()
+        webView.evaluateJavaScript("if (typeof window.checkUpdatesFromMenu === 'function') window.checkUpdatesFromMenu();", completionHandler: nil)
     }
 
     @objc private func reloadWebView() {
@@ -555,6 +580,12 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     // MARK: - WKScriptMessageHandler (Native Window Drag & Double-Click Zoom)
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "appControl", let action = message.body as? String {
+            if action == "relaunchForUpdate" {
+                NSApp.terminate(nil)
+            }
+            return
+        }
         guard message.name == "windowDrag", let action = message.body as? String else { return }
         if action == "zoom" {
             window.performZoom(nil)

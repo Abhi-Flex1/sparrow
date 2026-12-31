@@ -326,6 +326,43 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
 .credits a { color: var(--accent); text-decoration: none; }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 10px; font-size: 13px; z-index: 50; opacity: 0; transition: opacity .2s; pointer-events: none; }
 .toast.on { opacity: 1; }
+
+/* software update */
+.nav-dot { display: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-left: 2px; flex: none; }
+.nav-dot.on { display: inline-block; }
+.upd-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.upd-ver-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; font-size: 13.5px; color: var(--muted); }
+.upd-ver-row b { color: var(--text); font-family: var(--mono); font-size: 13.5px; }
+.upd-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); color: var(--muted); }
+.upd-pill.new { background: color-mix(in srgb, var(--accent) 13%, transparent); border-color: color-mix(in srgb, var(--accent) 35%, transparent); color: var(--accent); }
+.upd-pill.ok { color: var(--accent); }
+.upd-pill.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, transparent); }
+.upd-banner { margin-top: 14px; padding: 14px 16px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--line)); background: color-mix(in srgb, var(--accent) 6%, var(--bg)); display: none; flex-direction: column; gap: 10px; }
+.upd-banner.on { display: flex; }
+.upd-banner-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.upd-banner-top b { font-size: 14px; }
+.upd-notes { max-height: 220px; overflow: auto; padding: 11px 13px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); font-size: 13px; line-height: 1.55; color: var(--text); }
+.upd-notes h3 { font-size: 13.5px; margin: 8px 0 4px; }
+.upd-notes p { margin: 4px 0; }
+.upd-notes ul, .upd-notes ol { margin: 4px 0; padding-left: 18px; }
+.upd-notes code { font: 12px var(--mono); background: var(--card); padding: 1px 5px; border-radius: 5px; }
+.upd-prog-wrap { display: none; flex-direction: column; gap: 6px; }
+.upd-prog-wrap.on { display: flex; }
+.upd-prog-meta { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.upd-toggles { margin-top: 14px; border-top: 1px solid var(--line2); padding-top: 6px; }
+.upd-toggles .toggle-row { padding: 10px 0; }
+.upd-wrap { position: fixed; inset: 0; background: rgba(12, 14, 18, .48); backdrop-filter: blur(8px); z-index: 42; display: none; place-items: center; padding: 20px; }
+.upd-wrap.on { display: grid; }
+.upd-card { width: min(560px, 100%); background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 24px 26px 22px; box-shadow: 0 24px 70px rgba(0, 0, 0, .28); display: flex; flex-direction: column; gap: 14px; }
+.upd-modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.upd-modal-head h2 { margin: 0; font-size: 19px; letter-spacing: -.3px; }
+.upd-modal-sub { font-size: 13px; color: var(--muted); margin-top: 3px; }
+.upd-modal-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--line2); }
+.upd-modal-foot .right { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.upd-link-btn { border: 0; background: none; color: var(--muted); font: 12.5px var(--font); cursor: pointer; padding: 4px 2px; }
+.upd-link-btn:hover { color: var(--text); text-decoration: underline; }
+.upd-sha { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--accent); }
+.upd-warn { font-size: 12.5px; color: var(--warn); line-height: 1.5; }
 </style>
 </head>
 <body>
@@ -342,6 +379,7 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
   <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 18a9 9 0 1 1 16 0"/><path d="M12 14l4-5"/></symbol>
   <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5"/></symbol>
@@ -360,7 +398,7 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
   <nav class="seg" id="nav">
     <button data-v="chat"><svg class="i"><use href="#i-chat"/></svg><span data-t="nav_chat">Chat</span></button>
     <button data-v="monitor"><svg class="i"><use href="#i-monitor"/></svg><span data-t="nav_monitor">Monitor</span></button>
-    <button data-v="about"><svg class="i"><use href="#i-info"/></svg><span data-t="nav_about">Settings</span></button>
+    <button data-v="about"><svg class="i"><use href="#i-info"/></svg><span data-t="nav_about">Settings</span><span class="nav-dot" id="navUpdateDot"></span></button>
   </nav>
   <span class="spacer"></span>
   <span class="pill unloaded" id="pill">Unloaded</span>
@@ -563,6 +601,46 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
 <!-- ============ Settings & About ============ -->
 <section class="view" id="about">
 <div class="narrow">
+  <div class="card" id="updateCard">
+    <div class="upd-head">
+      <div>
+        <h2 data-t="upd_title">Software Update</h2>
+        <div class="upd-ver-row">
+          <span data-t="upd_current">Current version</span>
+          <b id="updCurVer">—</b>
+          <span class="upd-pill" id="updStatusPill">—</span>
+          <span class="hint" id="updLastChecked"></span>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button type="button" class="btn sm" id="updCheckBtn" data-t="upd_check_btn">Check for Updates</button>
+      </div>
+    </div>
+    <div class="upd-banner" id="updInlineBanner">
+      <div class="upd-banner-top">
+        <b id="updInlineTitle"></b>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button type="button" class="btn sm" id="updInlineDetailsBtn" data-t="upd_view_details">Details</button>
+          <button type="button" class="btn sm primary" id="updInlineActionBtn"></button>
+        </div>
+      </div>
+      <div class="upd-prog-wrap" id="updInlineProg">
+        <div class="dl-track"><div class="dl-fill" id="updInlineFill"></div></div>
+        <div class="upd-prog-meta"><span id="updInlineStats"></span><button type="button" class="upd-link-btn" id="updInlineCancel" data-t="dl_cancel">Cancel Download</button></div>
+      </div>
+      <div class="upd-warn" id="updInlineWarn" style="display:none"></div>
+    </div>
+    <div class="upd-toggles">
+      <div class="toggle-row">
+        <div><b data-t="upd_auto_check">Automatically check for updates</b><div data-t="upd_auto_check_sub">Silently checks GitHub Releases once every 24 hours</div></div>
+        <label class="switch"><input type="checkbox" id="updAutoCheck" checked><span></span></label>
+      </div>
+      <div class="toggle-row">
+        <div><b data-t="upd_auto_dl">Automatically download updates in background</b><div data-t="upd_auto_dl_sub">Downloads &amp; verifies the ~125 MB DMG when available (off by default to save bandwidth)</div></div>
+        <label class="switch"><input type="checkbox" id="updAutoDl"><span></span></label>
+      </div>
+    </div>
+  </div>
   <div class="card"><h2 data-t="model_engine">Model & engine</h2><div class="info" id="infoModel"></div></div>
   <div class="card"><h2 data-t="this_mac">This Mac</h2><div class="info" id="infoMac"></div></div>
   <div class="card"><h2 data-t="connect_tools">Connect your tools</h2><p class="lead" data-t="connect_lead">Any OpenAI- or Anthropic-compatible client works out of the box.</p><div class="info" id="infoConn"></div>
@@ -655,6 +733,37 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
 </div>
 </section>
 <div class="toast" id="toast"></div>
+
+<!-- ============ Software Update Modal ============ -->
+<div class="upd-wrap" id="updWrap" role="dialog" aria-modal="true" aria-labelledby="updModalTitle">
+  <div class="upd-card">
+    <div class="upd-modal-head">
+      <div>
+        <h2 id="updModalTitle" data-t="upd_modal_title">Software Update</h2>
+        <div class="upd-modal-sub" id="updModalSub"></div>
+      </div>
+      <button type="button" class="icon-btn" id="updModalClose" aria-label="Close"><svg class="i"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="upd-notes" id="updModalNotes" style="display:none"></div>
+    <div class="upd-prog-wrap" id="updModalProg">
+      <div class="dl-track"><div class="dl-fill" id="updModalFill"></div></div>
+      <div class="upd-prog-meta"><span id="updModalStats"></span></div>
+    </div>
+    <div class="upd-sha" id="updModalSha" style="display:none"></div>
+    <div class="upd-warn" id="updModalWarn" style="display:none"></div>
+    <div class="upd-modal-foot">
+      <div>
+        <button type="button" class="upd-link-btn" id="updSkipBtn" data-t="upd_skip">Skip this version</button>
+      </div>
+      <div class="right">
+        <button type="button" class="btn sm" id="updLaterBtn" data-t="upd_later">Remind me later</button>
+        <button type="button" class="btn sm danger" id="updModalCancelBtn" style="display:none" data-t="dl_cancel">Cancel Download</button>
+        <a class="btn sm" id="updReleaseLink" target="_blank" style="text-decoration:none;display:none;align-items:center;justify-content:center;color:var(--text)" data-t="upd_open_release">Open Release Page</a>
+        <button type="button" class="btn sm primary" id="updPrimaryBtn"></button>
+      </div>
+    </div>
+  </div>
+</div>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -814,6 +923,42 @@ const I18N = {
     dl_cancel: "Cancel Download",
     dl_cancelling: "Cancelling...",
     dl_foot_html: '<span>Too slow? Cancel anytime — <b>incomplete files are automatically deleted</b>. Manual download: <a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">Hugging Face</a> · <a href="https://modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">ModelScope</a></span>',
+    upd_title: "Software Update",
+    upd_current: "Current version",
+    upd_check_btn: "Check for Updates",
+    upd_checking: "Checking…",
+    upd_up_to_date: "Up to date",
+    upd_available: "Update available",
+    upd_downloading: "Downloading…",
+    upd_verifying: "Verifying SHA-256…",
+    upd_ready: "Ready to install",
+    upd_installing: "Updating & relaunching…",
+    upd_error: "Check failed",
+    upd_auto_check: "Automatically check for updates",
+    upd_auto_check_sub: "Silently checks GitHub Releases once every 24 hours",
+    upd_auto_dl: "Automatically download updates in background",
+    upd_auto_dl_sub: "Downloads & verifies the ~125 MB DMG when available (off by default to save bandwidth)",
+    upd_view_details: "Release notes",
+    upd_modal_title: "A new version of Sparrow is available",
+    upd_modal_uptodate: "Sparrow is up to date",
+    upd_modal_checking: "Checking for updates…",
+    upd_modal_err: "Update check failed",
+    upd_dl_install: "Download & Install",
+    upd_install_relaunch: "Install & Relaunch",
+    upd_open_release: "Open Release Page",
+    upd_skip: "Skip this version",
+    upd_later: "Remind me later",
+    upd_close: "Done",
+    upd_retry: "Retry",
+    upd_sha_ok: "✓ SHA-256 verified · Running model will unload safely and all settings/chats are preserved.",
+    upd_no_notes: "No release notes provided for this version.",
+    upd_last_checked: "Last checked",
+    upd_never_checked: "Never checked",
+    upd_reason_not_app_bundle: "Running outside Sparrow.app (CLI/Web mode). Download the new release from GitHub to update.",
+    upd_reason_readonly_dmg: "Sparrow is running from a read-only DMG volume. Move Sparrow.app to Applications first, or download manually.",
+    upd_reason_app_translocation: "macOS App Translocation is active. Move Sparrow.app to Applications to enable one-click updates.",
+    upd_reason_not_writable: "Current Sparrow.app folder is not writable. Download the new DMG manually from GitHub.",
+    upd_skipped_toast: "Skipped this version",
   },
   zh: {
     nav_chat: "对话", nav_monitor: "监控", nav_about: "设置与关于",
@@ -964,6 +1109,42 @@ const I18N = {
     dl_cancel: "取消下载",
     dl_cancelling: "正在取消并清理残留……",
     dl_foot_html: '<span>觉得下载太慢？可随时取消（<b>取消后会自动删除未完成的下载残留文件</b>），再从 <a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">Hugging Face</a> 或 <a href="https://modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">ModelScope 魔搭社区（支持国内网络直连）</a> 手动下载后选本地路径加载。</span>',
+    upd_title: "软件更新",
+    upd_current: "当前版本",
+    upd_check_btn: "检查更新",
+    upd_checking: "正在检查……",
+    upd_up_to_date: "已是最新版本",
+    upd_available: "发现新版本",
+    upd_downloading: "正在下载更新……",
+    upd_verifying: "正在校验 SHA-256……",
+    upd_ready: "已就绪，可安装",
+    upd_installing: "正在替换并重启……",
+    upd_error: "检查失败",
+    upd_auto_check: "自动检测更新",
+    upd_auto_check_sub: "每 24 小时静默检查一次 GitHub Releases，断网或超时不打扰",
+    upd_auto_dl: "发现新版本时后台自动下载",
+    upd_auto_dl_sub: "自动下载并校验约 125 MB 安装包（默认关闭，避免在热点下消耗流量）",
+    upd_view_details: "查看更新日志",
+    upd_modal_title: "发现 Sparrow 新版本",
+    upd_modal_uptodate: "当前已是最新版本",
+    upd_modal_checking: "正在检查更新……",
+    upd_modal_err: "检查更新失败",
+    upd_dl_install: "下载并安装",
+    upd_install_relaunch: "立即安装并重启",
+    upd_open_release: "前往下载页",
+    upd_skip: "跳过此版本",
+    upd_later: "稍后提醒",
+    upd_close: "完成",
+    upd_retry: "重试",
+    upd_sha_ok: "✓ SHA-256 校验通过 · 更新前将自动卸载运行中的模型，设置、模型与聊天记录均完整保留，重启后无需再执行 xattr。",
+    upd_no_notes: "该版本暂未附带更新说明。",
+    upd_last_checked: "上次检查",
+    upd_never_checked: "尚未检查",
+    upd_reason_not_app_bundle: "当前为命令行/网页模式，暂不支持原地替换；请前往 GitHub Release 下载新版。",
+    upd_reason_readonly_dmg: "当前正从只读 DMG 中直接运行，请先拖入「应用程序」文件夹，或手动前往下载页更新。",
+    upd_reason_app_translocation: "当前处于 macOS 应用随机路径保护中，请先将 Sparrow.app 移至「应用程序」以启用一键更新。",
+    upd_reason_not_writable: "当前 Sparrow.app 所在目录无写入权限，请手动前往 GitHub Release 下载安装。",
+    upd_skipped_toast: "已跳过该版本",
   }
 };
 
@@ -2035,7 +2216,7 @@ $("dlCancelBtn").onclick = async () => {
 function renderOnboarding() {
   if (!S) return;
   const forceOb = PREVIEW === "ob1" || PREVIEW === "ob2" || PREVIEW === "ob2-local";
-  const showOb = forceOb || (Boolean(S.needs_onboarding) && !obDismissed && PREVIEW !== "download");
+  const showOb = forceOb || (Boolean(S.needs_onboarding) && !obDismissed && PREVIEW !== "download" && !PREVIEW.startsWith("update-"));
   $("obWrap").classList.toggle("on", showOb);
   if (showOb) {
     const sys = S.sys || {}, h = S.host || {}, a = S.auto_budget || {};
@@ -2055,11 +2236,352 @@ function renderOnboarding() {
   }
 }
 
+/* ---------- software update ---------- */
+let U = null;
+let updModalOpen = false;
+let updPreviewOpened = false;
+let updAutoPoppedVer = "";
+let updSessionDismissedVer = "";
+let updFastTimer = null;
+
+function fmtBytesMB(b) {
+  if (!b || b <= 0) return "0.0 MB";
+  return b >= 1e9 ? `${(b / 1e9).toFixed(2)} GB` : `${(b / 1e6).toFixed(1)} MB`;
+}
+function fmtCheckedTime(ts) {
+  if (!ts) return T("upd_never_checked");
+  const d = new Date(ts * 1000);
+  const pad = n => String(n).padStart(2, "0");
+  return `${T("upd_last_checked")} ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function previewUpdateData() {
+  if (!PREVIEW.startsWith("update-")) return null;
+  const base = {
+    current_version: "1.0.0",
+    latest_version: "1.1.0",
+    latest_tag: "v1.1.0",
+    has_update: true,
+    is_skipped: false,
+    release_url: "https://github.com/YanTianlong-01/sparrow/releases/tag/v1.1.0",
+    release_notes: "### What's New in Sparrow v1.1.0\n- Faster long-context prefill & lower KV overhead on 16GB Macs\n- In-app one-click update with automatic SHA-256 verification and Gatekeeper quarantine cleanup\n- Fixed null `streamed_experts` telemetry on 32GB+ Macs",
+    dmg_size: 131300000,
+    can_auto_install: true,
+    install_reason: "ok",
+    auto_check: true,
+    auto_download: false,
+    last_checked_ts: Date.now() / 1000 - 120,
+    verified_sha256: false,
+    downloaded: false,
+    download: {done_bytes: 0, total_bytes: 131300000, percent: 0, speed_bps: 0, eta_s: null},
+    error: "",
+  };
+  if (PREVIEW === "update-avail") return {...base, state: "available"};
+  if (PREVIEW === "update-dl") return {...base, state: "downloading", download: {done_bytes: 58.4e6, total_bytes: 131.3e6, percent: 44.5, speed_bps: 14.2e6, eta_s: 5}};
+  if (PREVIEW === "update-ready") return {...base, state: "downloaded", downloaded: true, verified_sha256: true, download: {done_bytes: 131.3e6, total_bytes: 131.3e6, percent: 100, speed_bps: 0, eta_s: 0}};
+  return null;
+}
+function activeUpdateState() {
+  const pv = previewUpdateData();
+  if (pv) return pv;
+  if (U) return U;
+  const cu = S && S.update;
+  if (!cu) return null;
+  return {
+    current_version: cu.current_version || (S && S.version) || "",
+    state: cu.state || "idle",
+    has_update: Boolean(cu.has_update),
+    is_skipped: Boolean(cu.is_skipped),
+    latest_version: cu.latest_version || "",
+    latest_tag: cu.latest_tag || "",
+    release_url: "https://github.com/YanTianlong-01/sparrow/releases",
+    release_notes: "",
+    dmg_size: 0,
+    can_auto_install: Boolean(cu.can_auto_install),
+    install_reason: cu.can_auto_install ? "ok" : "not_app_bundle",
+    verified_sha256: false,
+    downloaded: Boolean(cu.downloaded),
+    download: {done_bytes: 0, total_bytes: 0, percent: cu.download_percent || 0, speed_bps: 0, eta_s: null},
+    error: cu.error || "",
+    last_checked_ts: cu.last_checked_ts || 0,
+    auto_check: cu.auto_check !== false,
+    auto_download: Boolean(cu.auto_download),
+  };
+}
+async function fetchUpdateDetail() {
+  if (PREVIEW.startsWith("update-")) { renderUpdateUI(); return; }
+  try {
+    const r = await fetch("/api/update");
+    if (r.ok) { U = await r.json(); renderUpdateUI(); }
+  } catch {}
+}
+function syncUpdateFastPoll(st) {
+  const active = st === "downloading" || st === "verifying" || st === "checking";
+  if (active && !updFastTimer) {
+    updFastTimer = setInterval(fetchUpdateDetail, 500);
+  } else if (!active && updFastTimer) {
+    clearInterval(updFastTimer);
+    updFastTimer = null;
+  }
+}
+function updStatusLabel(u) {
+  if (!u) return ["", "—"];
+  if (u.state === "checking") return ["", T("upd_checking")];
+  if (u.state === "downloading") return ["new", `${T("upd_downloading")} ${Number(u.download?.percent || 0).toFixed(0)}%`];
+  if (u.state === "verifying") return ["new", T("upd_verifying")];
+  if (u.state === "downloaded") return ["new", `${T("upd_ready")} · v${u.latest_version}`];
+  if (u.state === "installing") return ["new", T("upd_installing")];
+  if (u.state === "available" || (u.has_update && u.state !== "error")) return ["new", `${T("upd_available")} · v${u.latest_version}`];
+  if (u.state === "up_to_date") return ["ok", T("upd_up_to_date")];
+  if (u.state === "error") return ["bad", T("upd_error")];
+  return ["", u.last_checked_ts ? T("upd_up_to_date") : "—"];
+}
+function updProgText(u) {
+  if (u.state === "verifying") return T("upd_verifying");
+  const d = u.download || {};
+  const parts = [];
+  if (d.total_bytes > 0) parts.push(`${fmtBytesMB(d.done_bytes)} / ${fmtBytesMB(d.total_bytes)} (${Number(d.percent || 0).toFixed(1)}%)`);
+  else parts.push(T("upd_downloading"));
+  if (d.speed_bps > 5e4) parts.push(`${(d.speed_bps / 1e6).toFixed(1)} MB/s`);
+  const eta = fmtEta(d.eta_s);
+  if (eta) parts.push((lang === "zh" ? "剩余 " : "ETA ") + eta);
+  return parts.join(" · ");
+}
+function renderUpdateUI() {
+  const u = activeUpdateState();
+  if (!u) return;
+  syncUpdateFastPoll(u.state);
+
+  const showDot = Boolean(u.has_update && !u.is_skipped);
+  if ($("navUpdateDot")) $("navUpdateDot").classList.toggle("on", showDot);
+
+  // Auto-open modal once per newly discovered unskipped version (when not in onboarding)
+  if (!PREVIEW && showDot && u.latest_version && updAutoPoppedVer !== u.latest_version && updSessionDismissedVer !== u.latest_version && !$("obWrap").classList.contains("on")) {
+    updAutoPoppedVer = u.latest_version;
+    openUpdateModal(false);
+  }
+  if (PREVIEW.startsWith("update-") && !updPreviewOpened) { updPreviewOpened = true; updModalOpen = true; }
+
+  // Settings → Software Update card
+  if ($("updCurVer")) {
+    $("updCurVer").textContent = "v" + (u.current_version || "");
+    const [cls, txt] = updStatusLabel(u);
+    $("updStatusPill").className = "upd-pill" + (cls ? " " + cls : "");
+    $("updStatusPill").textContent = txt;
+    $("updLastChecked").textContent = fmtCheckedTime(u.last_checked_ts);
+    $("updCheckBtn").disabled = u.state === "checking" || u.state === "downloading" || u.state === "installing";
+    $("updCheckBtn").textContent = u.state === "checking" ? T("upd_checking") : T("upd_check_btn");
+    $("updAutoCheck").checked = Boolean(u.auto_check);
+    $("updAutoDl").checked = Boolean(u.auto_download);
+
+    const showBanner = Boolean(u.has_update || u.state === "error");
+    $("updInlineBanner").classList.toggle("on", showBanner);
+    if (showBanner) {
+      if (u.state === "error") {
+        $("updInlineTitle").textContent = T("upd_modal_err");
+        $("updInlineDetailsBtn").style.display = "none";
+        $("updInlineActionBtn").textContent = T("upd_retry");
+        $("updInlineActionBtn").disabled = false;
+        $("updInlineProg").classList.remove("on");
+        $("updInlineWarn").style.display = "";
+        $("updInlineWarn").textContent = u.error || T("upd_error");
+      } else {
+        const sizeStr = u.dmg_size ? ` (${fmtBytesMB(u.dmg_size)})` : "";
+        $("updInlineTitle").textContent = `Sparrow v${u.current_version} → v${u.latest_version}${sizeStr}`;
+        $("updInlineDetailsBtn").style.display = "";
+        const inProg = u.state === "downloading" || u.state === "verifying";
+        $("updInlineProg").classList.toggle("on", inProg);
+        if (inProg) {
+          $("updInlineFill").style.width = `${Math.max(2, Math.min(100, Number(u.download?.percent || 0)))}%`;
+          $("updInlineStats").textContent = updProgText(u);
+        }
+        $("updInlineActionBtn").disabled = inProg || u.state === "installing";
+        if (u.state === "installing") $("updInlineActionBtn").textContent = T("upd_installing");
+        else if (u.state === "downloaded" && u.can_auto_install) $("updInlineActionBtn").textContent = T("upd_install_relaunch");
+        else if (u.can_auto_install) $("updInlineActionBtn").textContent = T("upd_dl_install");
+        else $("updInlineActionBtn").textContent = T("upd_open_release");
+        const reasonKey = !u.can_auto_install ? ("upd_reason_" + u.install_reason) : "";
+        $("updInlineWarn").style.display = reasonKey ? "" : "none";
+        if (reasonKey) $("updInlineWarn").textContent = T(reasonKey);
+      }
+    }
+  }
+
+  // Update Modal
+  $("updWrap").classList.toggle("on", updModalOpen);
+  if (!updModalOpen) return;
+
+  const isAvail = Boolean(u.has_update);
+  const inProg = u.state === "downloading" || u.state === "verifying";
+  if (u.state === "checking") {
+    $("updModalTitle").textContent = T("upd_modal_checking");
+    $("updModalSub").textContent = `Sparrow v${u.current_version}`;
+  } else if (u.state === "error") {
+    $("updModalTitle").textContent = T("upd_modal_err");
+    $("updModalSub").textContent = `Sparrow v${u.current_version}`;
+  } else if (!isAvail) {
+    $("updModalTitle").textContent = T("upd_modal_uptodate");
+    $("updModalSub").textContent = `Sparrow v${u.current_version}`;
+  } else {
+    $("updModalTitle").textContent = T("upd_modal_title");
+    const sizeStr = u.dmg_size ? ` · ${fmtBytesMB(u.dmg_size)}` : "";
+    $("updModalSub").textContent = `v${u.current_version} → v${u.latest_version}${sizeStr}`;
+  }
+
+  const showNotes = isAvail && u.state !== "checking";
+  $("updModalNotes").style.display = showNotes ? "" : "none";
+  if (showNotes) {
+    $("updModalNotes").innerHTML = u.release_notes ? md(u.release_notes) : `<p class="hint">${esc(T("upd_no_notes"))}</p>`;
+  }
+
+  $("updModalProg").classList.toggle("on", inProg);
+  if (inProg) {
+    $("updModalFill").style.width = `${Math.max(2, Math.min(100, Number(u.download?.percent || 0)))}%`;
+    $("updModalStats").textContent = updProgText(u);
+  }
+
+  const showSha = u.state === "downloaded" && u.can_auto_install;
+  $("updModalSha").style.display = showSha ? "" : "none";
+  if (showSha) $("updModalSha").textContent = T("upd_sha_ok");
+
+  let warnText = "";
+  if (u.state === "error") warnText = u.error || T("upd_error");
+  else if (isAvail && !u.can_auto_install) warnText = T("upd_reason_" + u.install_reason);
+  $("updModalWarn").style.display = warnText ? "" : "none";
+  $("updModalWarn").textContent = warnText;
+
+  $("updSkipBtn").style.display = (isAvail && !inProg && u.state !== "installing") ? "" : "none";
+  $("updModalCancelBtn").style.display = inProg ? "" : "none";
+  $("updReleaseLink").style.display = (isAvail || u.state === "error") ? "inline-flex" : "none";
+  $("updReleaseLink").href = u.release_url || "https://github.com/YanTianlong-01/sparrow/releases";
+
+  if (!isAvail && u.state !== "error") {
+    $("updLaterBtn").style.display = "none";
+    $("updPrimaryBtn").style.display = "";
+    $("updPrimaryBtn").disabled = u.state === "checking";
+    $("updPrimaryBtn").textContent = u.state === "checking" ? T("upd_checking") : T("upd_close");
+  } else if (u.state === "error") {
+    $("updLaterBtn").style.display = "";
+    $("updLaterBtn").textContent = T("upd_close");
+    $("updPrimaryBtn").style.display = "";
+    $("updPrimaryBtn").disabled = false;
+    $("updPrimaryBtn").textContent = T("upd_retry");
+  } else {
+    $("updLaterBtn").style.display = inProg || u.state === "installing" ? "none" : "";
+    $("updLaterBtn").textContent = T("upd_later");
+    if (!u.can_auto_install) {
+      $("updPrimaryBtn").style.display = "none";
+    } else {
+      $("updPrimaryBtn").style.display = "";
+      $("updPrimaryBtn").disabled = inProg || u.state === "installing";
+      if (u.state === "installing") $("updPrimaryBtn").textContent = T("upd_installing");
+      else if (inProg) $("updPrimaryBtn").textContent = T("upd_downloading");
+      else if (u.state === "downloaded") $("updPrimaryBtn").textContent = T("upd_install_relaunch");
+      else $("updPrimaryBtn").textContent = T("upd_dl_install");
+    }
+  }
+}
+
+async function openUpdateModal(refresh = true) {
+  updModalOpen = true;
+  renderUpdateUI();
+  if (refresh) await fetchUpdateDetail();
+}
+function closeUpdateModal() {
+  const u = activeUpdateState();
+  if (u && u.has_update && u.latest_version) updSessionDismissedVer = u.latest_version;
+  updModalOpen = false;
+  $("updWrap").classList.remove("on");
+}
+async function triggerUpdateCheck(manual = true, showModal = false) {
+  if (showModal) { updModalOpen = true; }
+  if (U) U.state = "checking";
+  renderUpdateUI();
+  const r = await post("/api/update/check", {manual});
+  if (r.update) U = r.update;
+  else await fetchUpdateDetail();
+  renderUpdateUI();
+  if (manual && U) {
+    if (U.has_update) openUpdateModal(false);
+    else if (U.state === "up_to_date") toast(`${T("upd_up_to_date")} (v${U.current_version})`);
+    else if (U.state === "error") toast(U.error || T("upd_error"));
+  }
+  tick();
+}
+async function handleUpdatePrimaryAction() {
+  const u = activeUpdateState();
+  if (!u) return;
+  if (u.state === "error") { await triggerUpdateCheck(true, updModalOpen); return; }
+  if (!u.has_update) { closeUpdateModal(); return; }
+  if (!u.can_auto_install) { window.open(u.release_url, "_blank"); return; }
+  if (u.state === "downloaded") {
+    if (U) U.state = "installing";
+    renderUpdateUI();
+    const r = await post("/api/update/install", {});
+    if (r.update) U = r.update;
+    renderUpdateUI();
+    if (r.ok && r.relaunching) {
+      toast(T("upd_installing"));
+      setTimeout(() => {
+        try { window.webkit.messageHandlers.appControl.postMessage("relaunchForUpdate"); } catch {}
+      }, 350);
+    } else if (!r.ok) {
+      toast(r.message || T("upd_error"));
+    }
+    return;
+  }
+  const r = await post("/api/update/download", {});
+  if (r.update) U = r.update;
+  renderUpdateUI();
+  if (!r.ok) toast(r.message || T("upd_error"));
+}
+async function cancelUpdateDownload() {
+  const r = await post("/api/update/cancel", {});
+  if (r.update) U = r.update;
+  renderUpdateUI();
+}
+$("updCheckBtn").onclick = () => triggerUpdateCheck(true, false);
+$("updInlineDetailsBtn").onclick = () => openUpdateModal(true);
+$("updInlineActionBtn").onclick = handleUpdatePrimaryAction;
+$("updInlineCancel").onclick = cancelUpdateDownload;
+$("updModalClose").onclick = closeUpdateModal;
+$("updLaterBtn").onclick = closeUpdateModal;
+$("updModalCancelBtn").onclick = cancelUpdateDownload;
+$("updPrimaryBtn").onclick = handleUpdatePrimaryAction;
+$("updSkipBtn").onclick = async () => {
+  const u = activeUpdateState();
+  if (!u || !u.latest_version) return;
+  const r = await post("/api/update/skip", {version: u.latest_version});
+  if (r.update) U = r.update;
+  closeUpdateModal();
+  renderUpdateUI();
+  toast(T("upd_skipped_toast"));
+  tick();
+};
+$("updAutoCheck").onchange = async () => {
+  const r = await post("/api/update/prefs", {auto_check_updates: $("updAutoCheck").checked});
+  if (r.update) U = r.update;
+  renderUpdateUI();
+};
+$("updAutoDl").onchange = async () => {
+  const r = await post("/api/update/prefs", {auto_download_updates: $("updAutoDl").checked});
+  if (r.update) U = r.update;
+  renderUpdateUI();
+};
+window.checkUpdatesFromMenu = () => {
+  show("about");
+  triggerUpdateCheck(true, true);
+};
+
 /* ---------- loop ---------- */
 function render() {
   if (!S) return;
   renderOnboarding();
   renderDownloadBar();
+  if (S.update && (!U || U.state !== S.update.state || U.latest_version !== S.update.latest_version)) {
+    fetchUpdateDetail();
+  } else {
+    renderUpdateUI();
+  }
   const [ph, text] = phase();
   $("pill").className = "pill " + ph; $("pill").textContent = text;
   const canUnload = loaded() || S.engine.state === "error";
