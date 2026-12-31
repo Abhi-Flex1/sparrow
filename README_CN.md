@@ -68,7 +68,7 @@
 
 ### 2.2 macOS 桌面应用（`Sparrow.dmg`，小白首选、开箱即用）
 
-1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `Sparrow-v1.9.3-sparrow.2-macos-arm64.dmg`（单份通用包同时支持 M1/M2 Beta 与 M3+）。
+1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `Sparrow-v1.0.0-macos-arm64.dmg`（单份通用包同时支持 M1/M2 Beta 与 M3+，内置 App 自动检测与一键更新）。
 2. 双击打开 `.dmg`，将 **`Sparrow.app`** 拖入右侧的 **应用程序（Applications）** 文件夹（已内置独立 Python 运行时、Metal 4 引擎、菜单栏实时监控与两步引导页）。
 3. 双击 **`Sparrow.app`** 即可启动使用。
 
@@ -82,11 +82,11 @@
 
 ### 2.3 下载预编译命令行包（无需 Xcode）
 
-1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `sparrow-v1.9.3-sparrow.2-macos-arm64.tar.gz`。
+1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `sparrow-v1.0.0-macos-arm64.tar.gz`。
 2. 解压并移除 macOS 隔离标记（社区自签名构建）：
    ```bash
-   tar -xzf sparrow-v1.9.3-sparrow.2-macos-arm64.tar.gz
-   cd sparrow-v1.9.3-sparrow.2
+   tar -xzf sparrow-v1.0.0-macos-arm64.tar.gz
+   cd sparrow-v1.0.0
    xattr -cr .
    ```
 3. 启动 Web 控制与聊天面板：
