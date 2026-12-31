@@ -166,12 +166,15 @@ def stage_runtime(runtime_dir: Path, python_src: Path, version: str) -> None:
             shutil.copy2(src, runtime_dir / "engine" / f)
     assert (runtime_dir / "engine" / "splash").exists(), "Missing build/splash binary"
 
-    # Python runtime modules & panel
+    # Python runtime modules & panel (never bundle local install/models symlinks or user state)
     for d in ("install", "server", "panel"):
         shutil.copytree(
             ROOT / d,
             runtime_dir / d,
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store", "settings.json"),
+            ignore=shutil.ignore_patterns(
+                "__pycache__", "*.pyc", ".DS_Store", "settings.json",
+                "models", "agents", "profiles", "download-token",
+            ),
         )
     for f in ("sparrow", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES", "README.md", "README_CN.md"):
         if (ROOT / f).exists():
