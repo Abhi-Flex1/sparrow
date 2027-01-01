@@ -16,7 +16,17 @@ class Engine(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(json.dumps({
             "ready": True, "instance": {"id": "test", "pid": 42},
-            "memory_governor": {}, "streamed_experts": {},
+            "memory_governor": {
+                "current_bytes": 7_400_000_000, "peak_bytes": 7_500_000_000,
+                "limit_bytes": 7_784_628_224, "host_available_bytes": 9_000_000_000,
+                "pressure": "normal", "thermal": "nominal",
+            },
+            "streamed_experts": {
+                "slots": 5120, "experts": 10240, "arena_bytes": 4_404_019_200,
+                "slot_bytes": [819200, 819200, 917504, 917504, 1048576, 1048576],
+                "decode": {"hit_rate": 0.89, "read_bytes": 1_200_000_000},
+                "prefill": {"hit_rate": 0.74, "read_bytes": 3_400_000_000},
+            },
         }).encode())
 
     def do_POST(self):
