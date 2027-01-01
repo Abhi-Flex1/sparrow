@@ -145,6 +145,14 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
 
 *(Pass `--kv-format nvfp4` on `Qwen4-35B-A3B` for native 4-bit KV cache compression — `6,400 B/tok` vs `11,040 B/tok` in `int8`, ~1.7× more KV capacity; pass `--served-model-name <NAME> --announce-served-name` to customize the model name reported by `/v1/models` and API responses; pass `--api-key <KEY>` to require Bearer / `x-api-key` authentication (default: none). All three are also configurable directly in the Web Control Panel.)*
 
+> [!TIP]
+> **Optional Quality Upgrade: Swap the n-gram (PLE) Shard to `Q8_0` (Zero Extra Peak RAM)**
+> In `Qwen4-35B-A3B` split GGUFs, Shard 2 (`*-00002-of-00002.gguf`) holds only the 20.5B-parameter per-layer n-gram embedding table (`per_layer_token_embd.weight`), which Sparrow streams row-by-row directly from SSD (`SparseRowStore`).
+> If you have an extra **~10 GB of SSD space**, you can keep your `IQ2_XS` / `Q4` Shard 1 unchanged and replace Shard 2 with the **`Q8_0`** n-gram table (`21.76 GB` vs `11.52 GB` for `Q4_0`/`IQ4_NL`, cutting table quantization error by **14×**) for a noticeable accuracy boost (especially on reasoning/math) with **no extra peak RAM and no speed penalty**:
+> - **AtomicChat GGUF**: download [`Qwen4-35B-A3B-Uncensored-Q8_0-00002-of-00002.gguf`](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) and symlink/rename it to `*-AD-IQ2_XS-00002-of-00002.gguf` alongside your Shard 1.
+> - **Unsloth GGUF**: download [`engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/engram) + `engram/set_split.py`, run `python3 set_split.py Qwen4-35B-A3B-engram-Q8_0.gguf_file 2 2`, and place it in Shard 2's filename.
+> *(Full A/B test data: [benchmarks/ple-ngram-q8-vs-q4/README.md](benchmarks/ple-ngram-q8-vs-q4/README.md).)*
+
 Connect any OpenAI- or Anthropic-compatible client (DeepSeek Harness, Claude Code, OpenCode, Codex, Cursor, etc.) to:
 - OpenAI Base URL: `http://127.0.0.1:8000/v1`
 - Anthropic Base URL: `http://127.0.0.1:8000`

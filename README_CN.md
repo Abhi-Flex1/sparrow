@@ -141,6 +141,14 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
 
 *（在 `Qwen4-35B-A3B` 上可传 `--kv-format nvfp4` 启用原生 4-bit KV 压缩，每 token 仅 `6,400 B` 对比 `int8` 的 `11,040 B`，同等 KV 空间多装约 1.7 倍上下文；传 `--served-model-name <自定义名> --announce-served-name` 可自定义 `/v1/models` 与 API 返回的模型显示名称；传 `--api-key <KEY>` 可启用自定义 API Key 鉴权（默认不设 Key）。以上三项均支持在 Web 控制面板的「设置与关于」中直接配置。）*
 
+> [!TIP]
+> **进阶画质/精度技巧：将 n-gram（PLE）分片替换为 `Q8_0`（不增峰值内存、几乎不掉速）**
+> `Qwen4-35B-A3B` 的第 2 分片（`*-00002-of-00002.gguf`）单独存放 205 亿参数的 n-gram 嵌入表（`per_layer_token_embd.weight`），Sparrow 原生将其按行从 SSD 流式读取，不塞入统一内存。
+> 如果硬盘多出 **~10 GB 空间**，可以**保持主模型（第 1 分片 `AD-IQ2_XS` / `UD-IQ2_XS`）不变**，仅将第 2 分片换成 **`Q8_0`** 版本（`21.76 GB`，相比 `Q4_0`/`IQ4_NL` 的 `11.52 GB` 反量化误差直降 **14 倍**），在不增加峰值内存且不降速的前提下进一步提升推理与数学准确度：
+> - **AtomicChat 模型**：下载 [`Qwen4-35B-A3B-Uncensored-Q8_0-00002-of-00002.gguf`](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF)，重命名或软链接为与第 1 分片对应的 `*-00002-of-00002.gguf` 放在同一目录即可。
+> - **Unsloth 模型（支持魔搭国内直连）**：从 [Hugging Face `engram/`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/engram) 或 [ModelScope 魔搭 `engram/`](https://modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF/files) 下载 `Qwen4-35B-A3B-engram-Q8_0.gguf_file` 与 `set_split.py`，执行 `python3 set_split.py Qwen4-35B-A3B-engram-Q8_0.gguf_file 2 2` 修正分片头后，替换原第 2 分片文件名即可。
+> *（完整 Q8_0 vs Q4_0 对照实测数据见 [benchmarks/ple-ngram-q8-vs-q4/README.md](benchmarks/ple-ngram-q8-vs-q4/README.md)。）*
+
 任意 OpenAI / Anthropic 兼容客户端（DeepSeek Harness、Claude Code、OpenCode、Codex、Cursor 等）均可接入：
 - OpenAI Base URL：`http://127.0.0.1:8000/v1`
 - Anthropic Base URL：`http://127.0.0.1:8000`
