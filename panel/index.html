@@ -714,6 +714,8 @@ pre.log .e { color: var(--bad); } pre.log .p { color: var(--blue); }
         <div class="ctl"><select class="input" name="vision" id="cVision"><option value="0" data-t="vis_off">Off (text-only, recommended)</option><option value="1" data-t="vis_on">On (enable vision)</option></select></div></div>
       <div class="setrow" id="mmprojRow"><div class="d"><span data-t="cfg_mmproj">Local mmproj GGUF path (optional when Vision is on)</span><br><code>--mmproj</code><div class="pick-note" id="mmprojNote"></div></div>
         <div class="ctl"><input class="input" name="mmproj" id="cMmproj" placeholder="Optional path to mmproj-*.gguf"><button type="button" class="btn sm" id="pickMmprojFile"><svg class="i"><use href="#i-file"/></svg><span data-t="pick_file">File</span></button></div></div>
+      <div class="setrow"><div class="d"><span data-t="cfg_host">API listen address (default 127.0.0.1; use 0.0.0.0 to allow LAN access)</span><br><code>--host</code><div class="pick-note warn" id="hostNote" style="display:none"></div></div>
+        <div class="ctl"><div class="segs" id="hostSeg" style="width:170px;flex:none"><button type="button" data-v="127.0.0.1" data-t="host_local">Local</button><button type="button" data-v="0.0.0.0" data-t="host_lan">LAN (0.0.0.0)</button></div><input class="input" name="host" id="cHost" placeholder="127.0.0.1"></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_port">API server port</span><br><code>--port</code></div>
         <div class="ctl"><input class="input" name="port" id="cPort" inputmode="numeric"></div></div>
       <div class="setrow"><div class="d"><span data-t="cfg_apikey">Custom API key (optional; blank = no auth required)</span><br><code>--api-key</code></div>
@@ -847,7 +849,7 @@ const I18N = {
       <ul>
         <li><b>Recommended 16GB Main Model (fastest tested):</b> <a href="https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF" target="_blank">AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF</a> — download <b><code>AD-IQ2_XS</code></b> (~22.6 GiB, both shards <code>00001-of-00002.gguf</code> &amp; <code>00002-of-00002.gguf</code>).<button type="button" class="guide-fill" data-fill-model="AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF">Use ID</button></li>
         <li><b>Standard GGUF (auto-download if local path is blank):</b> <a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">unsloth/Qwen4-35B-A3B-GGUF</a> (<code>UD-IQ2_XS</code> / <code>UD-Q4_K_M</code>).<button type="button" class="guide-fill" data-fill-model="unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS">Use ID</button></li>
-        <li><b>DFlash2 Speculative Draft (required for top speed):</b> <a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2" target="_blank">incoai/Qwen4-35B-A3B-DFlash2</a> (~754 MiB; auto-fetched when <code>--draft-model</code> is blank).</li>
+        <li><b>DFlash2 Speculative Draft (required for top speed):</b> <a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2" target="_blank">incoai/Qwen4-35B-A3B-DFlash2</a> (~754 MiB; when using a local <code>--model-dir</code>, point <code>--draft-model</code> to its folder or place <code>dflash2-draft/</code> beside your model folder for auto-detection).</li>
       </ul>
       <div class="hint" style="margin-bottom:4px">Expected local directory layout (clicking <b>Folder</b> on <code>--model-dir</code> automatically detects shard <code>00001</code>):</div>
       <pre>Qwen4-35B/
@@ -875,6 +877,11 @@ const I18N = {
     cfg_vision: "Vision input (Off saves ~860 MiB for more resident experts)",
     vis_off: "Off (text-only, recommended)", vis_on: "On (enable vision)",
     cfg_mmproj: "Local mmproj GGUF path (optional when Vision is on)",
+    cfg_host: "API listen address (default 127.0.0.1; use 0.0.0.0 to allow LAN access)",
+    host_local: "Local", host_lan: "LAN (0.0.0.0)",
+    host_lan_warn: "Exposes the API to your local network — setting a custom API key below is strongly recommended.",
+    c_lan_url: "LAN OpenAI URL",
+    c_lan_val: "Listening on {host} (accessible from LAN devices)",
     cfg_port: "API server port", cfg_effort: "Default reasoning effort",
     cfg_budget: "Max reasoning tokens per request (blank = unlimited)",
     cfg_idle: "Idle memory release (e.g. 10m, 1h, off; blank = 600s default)",
@@ -1033,7 +1040,7 @@ const I18N = {
       <ul>
         <li><b>16GB Mac 实测最推荐主模型：</b><a href="https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF" target="_blank">AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF</a> — 下载 <b><code>AD-IQ2_XS</code></b>（约 22.6 GiB，需下载同一行的 2 个分片 <code>00001-of-00002.gguf</code> 和 <code>00002-of-00002.gguf</code>）。<button type="button" class="guide-fill" data-fill-model="AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF">填入模型名</button></li>
         <li><b>标准 GGUF 备选（留空本地路径可自动下载）：</b><a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank">unsloth/Qwen4-35B-A3B-GGUF</a>（如 <code>UD-IQ2_XS</code> / <code>UD-Q4_K_M</code>）。<button type="button" class="guide-fill" data-fill-model="unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS">填入模型名</button></li>
-        <li><b>DFlash2 推测解码草稿模型（提速必备）：</b><a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2" target="_blank">incoai/Qwen4-35B-A3B-DFlash2</a>（约 754 MiB；留空 <code>--draft-model</code> 时引擎会自动拉取）。</li>
+        <li><b>DFlash2 推测解码草稿模型（提速必备）：</b><a href="https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2" target="_blank">incoai/Qwen4-35B-A3B-DFlash2</a>（约 754 MiB；指定本地 <code>--model-dir</code> 时请一并选择本地 <code>dflash2-draft/</code> 目录，或放在模型同级目录以便自动识别）。</li>
       </ul>
       <div class="hint" style="margin-bottom:4px">推荐本地目录结构（点「选文件夹」选中 <code>gguf-iq2xs/</code> 时会自动定位 <code>00001</code> 分片）：</div>
       <pre>Qwen4-35B/
@@ -1061,6 +1068,11 @@ const I18N = {
     cfg_vision: "视觉输入（日常纯文本建议关闭，可省约 860 MiB 给专家缓存）",
     vis_off: "关（纯文本，推荐）", vis_on: "开（支持看图）",
     cfg_mmproj: "本地 mmproj 路径（开启视觉时可选填写）",
+    cfg_host: "API 监听地址（默认 127.0.0.1 仅本机；改为 0.0.0.0 可供局域网其他设备调用）",
+    host_local: "仅本机", host_lan: "局域网 (0.0.0.0)",
+    host_lan_warn: "已开放局域网监听，强烈建议同时在下方设置自定义 API Key 以防未授权访问。",
+    c_lan_url: "局域网 OpenAI 地址",
+    c_lan_val: "正在监听 {host}（局域网其他设备可访问）",
     cfg_port: "API 服务端口", cfg_effort: "默认思考强度",
     cfg_budget: "单次请求最大思考 token 数（留空 = 不限）",
     cfg_idle: "空闲释放内存时间（如 10m、1h、off；留空 = 默认 600 秒）",
@@ -1240,7 +1252,18 @@ async function post(path, body) {
 }
 $("mainBtn").onclick = async () => {
   $("mainBtn").disabled = true;
-  const r = loaded() || S.engine.state === "error" ? await post("/api/unload") : await post("/api/load", {});
+  let r;
+  if (loaded() || S.engine.state === "error") {
+    r = await post("/api/unload");
+  } else if (cfgDirty) {
+    const body = cfgBody();
+    const sr = await post("/api/settings", body);
+    if (!sr.ok) { toast(sr.message || "Invalid settings"); $("mainBtn").disabled = false; return; }
+    cfgDirty = false;
+    r = await post("/api/load", body);
+  } else {
+    r = await post("/api/load", {});
+  }
   toast(r.message); await tick();
 };
 
@@ -1619,7 +1642,7 @@ function md(src) {
 function renderThread() {
   const t = $("thread");
   if (!msgs.length) {
-    const warn = S && !usable() ? `<p class="warn">${S.engine.state === "loading" ? T("hero_loading") : T("hero_unloaded")}</p>` : "";
+    const warn = S && !usable() ? `<p class="warn">${S.engine.state === "loading" ? T("hero_loading") : S.engine.state === "error" && S.engine.error ? esc(S.engine.error) : T("hero_unloaded")}</p>` : "";
     t.innerHTML = `<div class="hero"><h1>${esc(T("hero_title"))}</h1><div class="hero-notice">${esc(T("hero_sub"))}</div>${warn}</div>`;
     return;
   }
@@ -1905,13 +1928,37 @@ $("cfgForm").addEventListener("input", () => cfgDirty = true);
 $("deltaSeg").onclick = e => { const b = e.target.closest("button"); if (!b) return; $("cDelta").value = b.dataset.v; cfgDirty = true; syncDeltaSeg(); };
 $("cDelta").addEventListener("input", () => syncDeltaSeg());
 $("memSeg").onclick = e => { const b = e.target.closest("button"); if (!b) return; memMode = b.dataset.v; cfgDirty = true; syncMemSeg(); };
+$("hostSeg").onclick = e => { const b = e.target.closest("button"); if (!b) return; $("cHost").value = b.dataset.v; cfgDirty = true; syncHostSeg(); };
+$("cHost").addEventListener("input", () => syncHostSeg());
+$("cApiKey").addEventListener("input", () => syncHostSeg());
 $("cVision").addEventListener("change", () => { cfgDirty = true; syncVisionRow(); });
+
+const nativePickPending = new Map();
+let nativePickSeq = 0;
+window.__onNativePick = res => {
+  if (!res || !res.reqId) return;
+  const resolve = nativePickPending.get(res.reqId);
+  if (resolve) { nativePickPending.delete(res.reqId); resolve(res); }
+};
+async function requestPickedPath(kind, initial) {
+  const native = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.nativePicker;
+  if (native) {
+    const reqId = "pk_" + (++nativePickSeq);
+    const picked = await new Promise(resolve => {
+      nativePickPending.set(reqId, resolve);
+      native.postMessage({reqId, kind, initial: initial || ""});
+    });
+    if (picked.cancelled || !picked.path) return {ok: true, cancelled: true};
+    return await post("/api/inspect-path", {kind, path: picked.path});
+  }
+  return await post("/api/pick-path", {kind, initial: initial || ""});
+}
 async function pickPath(kind, inputId, noteId, btnId) {
   const btn = $(btnId), input = $(inputId), note = noteId ? $(noteId) : null;
   if (btn) btn.disabled = true;
   toast(T("picking"));
   try {
-    const r = await post("/api/pick-path", {kind, initial: input.value.trim()});
+    const r = await requestPickedPath(kind, input.value.trim());
     if (r.cancelled) return;
     if (!r.ok) { toast(r.message || "Failed"); return; }
     input.value = r.path || "";
@@ -1921,8 +1968,15 @@ async function pickPath(kind, inputId, noteId, btnId) {
       note.textContent = msg ? (r.warn ? "⚠ " : "✓ ") + msg : "";
       note.className = "pick-note" + (r.warn ? " warn" : "");
     }
-    if (kind === "model_dir" && r.mmproj && !$("cMmproj").value.trim()) {
+    if ((kind === "model_dir" || kind === "model_file") && r.mmproj && !$("cMmproj").value.trim()) {
       $("cMmproj").value = r.mmproj;
+    }
+    if ((kind === "model_dir" || kind === "model_file") && r.draft && !$("cDraft").value.trim()) {
+      $("cDraft").value = r.draft;
+      if ($("draftNote")) {
+        $("draftNote").textContent = (lang === "zh" ? "✓ 已自动发现同级 DFlash2 草稿目录：" : "✓ Auto-detected sibling DFlash2 draft: ") + r.draft.split("/").pop();
+        $("draftNote").className = "pick-note";
+      }
     }
   } finally {
     if (btn) btn.disabled = false;
@@ -1941,6 +1995,14 @@ document.addEventListener("click", e => {
 });
 function syncMemSeg() { document.querySelectorAll("#memSeg button").forEach(b => b.classList.toggle("on", b.dataset.v === memMode)); $("cManual").disabled = memMode === "auto"; }
 function syncDeltaSeg() { const v = Number($("cDelta").value); document.querySelectorAll("#deltaSeg button").forEach(b => b.classList.toggle("on", Number(b.dataset.v) === v)); }
+function syncHostSeg() {
+  const v = ($("cHost").value || "127.0.0.1").trim();
+  document.querySelectorAll("#hostSeg button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
+  const isLan = v && v !== "127.0.0.1" && v !== "localhost" && v !== "::1";
+  const hasKey = Boolean($("cApiKey").value.trim());
+  $("hostNote").style.display = isLan && !hasKey ? "" : "none";
+  if (isLan && !hasKey) $("hostNote").textContent = "⚠ " + T("host_lan_warn");
+}
 function syncVisionRow() { $("mmprojRow").style.display = $("cVision").value === "1" ? "" : "none"; }
 function fillCfg() {
   const s = S.settings;
@@ -1952,10 +2014,10 @@ function fillCfg() {
   $("cKvFmt").value = s.kv_format || "int8";
   $("cPcache").value = s.persistent_cache === false ? "0" : "1";
   $("cVision").value = s.vision ? "1" : "0"; $("cMmproj").value = s.mmproj || "";
-  $("cContext").value = s.context; $("cPort").value = s.port; $("cApiKey").value = s.api_key || ""; $("cManual").value = s.manual_memory;
+  $("cContext").value = s.context; $("cHost").value = s.host || "127.0.0.1"; $("cPort").value = s.port; $("cApiKey").value = s.api_key || ""; $("cManual").value = s.manual_memory;
   $("cEffort").value = s.default_effort || ""; $("cBudget").value = s.thinking_budget || ""; $("cIdle").value = s.idle_release || "";
   memMode = s.memory === "auto" ? "auto" : "manual";
-  syncMemSeg(); syncDeltaSeg(); syncVisionRow(); cfgDirty = false;
+  syncMemSeg(); syncDeltaSeg(); syncHostSeg(); syncVisionRow(); cfgDirty = false;
 }
 $("toggleApiKey").onclick = () => {
   const inp = $("cApiKey");
@@ -1981,7 +2043,7 @@ function cfgBody() {
     kv_format: $("cKvFmt").value || "int8",
     persistent_cache: $("cPcache").value === "1",
     memory: memMode, manual_memory: $("cManual").value.trim(),
-    context: $("cContext").value.trim().toUpperCase(), port: Number($("cPort").value), api_key: $("cApiKey").value.trim(),
+    context: $("cContext").value.trim().toUpperCase(), host: $("cHost").value.trim() || "127.0.0.1", port: Number($("cPort").value), api_key: $("cApiKey").value.trim(),
     default_effort: $("cEffort").value, thinking_budget: $("cBudget").value.trim(), idle_release: $("cIdle").value.trim(),
   };
 }
@@ -2030,13 +2092,19 @@ function renderAbout() {
   if ($("apiKeyPrefVal")) $("apiKeyPrefVal").textContent = activeKey ? T("key_enabled") : T("not_required");
   const maskedKey = activeKey ? (activeKey.length > 12 ? activeKey.slice(0, 8) + "••••" + activeKey.slice(-4) : "••••••••") : "";
   const keyCopyBtn = activeKey ? `<span class="copy">${esc(maskedKey)}<button title="${esc(T("copy_lbl"))}" data-copy="${esc(activeKey)}"><svg class="i"><use href="#i-copy"/></svg></button></span>` : esc(T("not_required"));
+  const bindHost = (cfg.host || "127.0.0.1").trim();
+  const isLanBind = bindHost !== "127.0.0.1" && bindHost !== "localhost" && bindHost !== "::1";
+  const lanDisplayHost = (bindHost === "0.0.0.0" || bindHost === "::") ? (S.lan_ip || bindHost) : bindHost;
+  const lanRows = isLanBind ? [row(T("c_lan_url"), copyBtn(`http://${lanDisplayHost}:${cfg.port}/v1`))] : [];
+  const scopeVal = isLanBind ? T("c_lan_val").replace("{host}", bindHost) : T("c_local_val");
   $("infoConn").innerHTML = [
     row(T("c_oai"), copyBtn(base + "/v1")),
+    ...lanRows,
     row(T("c_ant"), copyBtn(base)),
     row(T("c_mname"), copyBtn(apiModel)),
     row(T("c_apikey"), keyCopyBtn),
     row(T("c_builtin"), `<a href="${base}/" target="_blank" style="color:var(--accent)">${base}/</a>`),
-    row(T("c_local"), esc(T("c_local_val"))),
+    row(T("c_local"), esc(scopeVal)),
   ].join("");
   renderAgentHarness();
   const attMap = T("att_res");
@@ -2121,16 +2189,29 @@ document.querySelectorAll("#obOpts .ob-opt").forEach(el => {
   el.onclick = () => { obMode = el.dataset.mode; syncOb(); };
 });
 $("obPickModel").onclick = async () => {
-  const r = await post("/api/pick-path", {kind: "model_dir", initial: $("obModelDir").value.trim()});
-  if (r.ok && r.path) { $("obModelDir").value = r.path; obMode = "local"; syncOb(); }
+  const r = await requestPickedPath("model_dir", $("obModelDir").value.trim());
+  if (r.ok && r.path) {
+    $("obModelDir").value = r.path;
+    if (r.draft && !$("obDraftDir").value.trim()) $("obDraftDir").value = r.draft;
+    obMode = "local"; syncOb();
+    if (r.warn) toast(lang === "zh" ? (r.summary_zh || r.summary_en) : (r.summary_en || r.summary_zh));
+  }
 };
 $("obPickModelFile").onclick = async () => {
-  const r = await post("/api/pick-path", {kind: "model_file", initial: $("obModelDir").value.trim()});
-  if (r.ok && r.path) { $("obModelDir").value = r.path; obMode = "local"; syncOb(); }
+  const r = await requestPickedPath("model_file", $("obModelDir").value.trim());
+  if (r.ok && r.path) {
+    $("obModelDir").value = r.path;
+    if (r.draft && !$("obDraftDir").value.trim()) $("obDraftDir").value = r.draft;
+    obMode = "local"; syncOb();
+    if (r.warn) toast(lang === "zh" ? (r.summary_zh || r.summary_en) : (r.summary_en || r.summary_zh));
+  }
 };
 $("obPickDraft").onclick = async () => {
-  const r = await post("/api/pick-path", {kind: "draft_dir", initial: $("obDraftDir").value.trim()});
-  if (r.ok && r.path) { $("obDraftDir").value = r.path; obMode = "local"; syncOb(); }
+  const r = await requestPickedPath("draft_dir", $("obDraftDir").value.trim());
+  if (r.ok && r.path) {
+    $("obDraftDir").value = r.path; obMode = "local"; syncOb();
+    if (r.warn) toast(lang === "zh" ? (r.summary_zh || r.summary_en) : (r.summary_en || r.summary_zh));
+  }
 };
 
 function buildObPayload() {

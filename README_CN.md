@@ -68,7 +68,7 @@
 
 ### 2.2 macOS 桌面应用（`Sparrow.dmg`，小白首选、开箱即用）
 
-1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `Sparrow-v1.0.0-macos-arm64.dmg`（单份通用包同时支持 M1/M2 Beta 与 M3+，内置 App 自动检测与一键更新）。
+1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `Sparrow-v1.0.1-macos-arm64.dmg`（单份通用包同时支持 M1/M2 Beta 与 M3+，内置 App 自动检测与一键更新）。
 2. 双击打开 `.dmg`，将 **`Sparrow.app`** 拖入右侧的 **应用程序（Applications）** 文件夹（已内置独立 Python 运行时、Metal 4 引擎、菜单栏实时监控与两步引导页）。
 3. 双击 **`Sparrow.app`** 即可启动使用。
 
@@ -82,11 +82,11 @@
 
 ### 2.3 下载预编译命令行包（无需 Xcode）
 
-1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `sparrow-v1.0.0-macos-arm64.tar.gz`。
+1. 前往 [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) 下载 `sparrow-v1.0.1-macos-arm64.tar.gz`。
 2. 解压并移除 macOS 隔离标记（社区自签名构建）：
    ```bash
-   tar -xzf sparrow-v1.0.0-macos-arm64.tar.gz
-   cd sparrow-v1.0.0
+   tar -xzf sparrow-v1.0.1-macos-arm64.tar.gz
+   cd sparrow-v1.0.1
    xattr -cr .
    ```
 3. 启动 Web 控制与聊天面板：
@@ -139,7 +139,7 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
   --port 8000
 ```
 
-*（在 `Qwen4-35B-A3B` 上可传 `--kv-format nvfp4` 启用原生 4-bit KV 压缩，每 token 仅 `6,400 B` 对比 `int8` 的 `11,040 B`，同等 KV 空间多装约 1.7 倍上下文；传 `--served-model-name <自定义名> --announce-served-name` 可自定义 `/v1/models` 与 API 返回的模型显示名称；传 `--api-key <KEY>` 可启用自定义 API Key 鉴权（默认不设 Key）。以上三项均支持在 Web 控制面板的「设置与关于」中直接配置。）*
+*（在 `Qwen4-35B-A3B` 上可传 `--kv-format nvfp4` 启用原生 4-bit KV 压缩，每 token 仅 `6,400 B` 对比 `int8` 的 `11,040 B`，同等 KV 空间多装约 1.7 倍上下文；传 `--served-model-name <自定义名> --announce-served-name` 可自定义 `/v1/models` 与 API 返回的模型显示名称；传 `--host 0.0.0.0` 可将 API 监听开放至局域网（默认仅 `127.0.0.1`）；传 `--api-key <KEY>` 可启用自定义 API Key 鉴权（默认不设 Key）。以上四项均支持在 Web 控制面板的「设置与关于」中直接配置。）*
 
 > [!TIP]
 > **进阶画质/精度技巧：将 n-gram（PLE）分片替换为 `Q8_0`（不增峰值内存、几乎不掉速）**

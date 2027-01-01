@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 import WebKit
 
 private struct PanelStateResponse: Decodable {
@@ -235,6 +236,7 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.userContentController.add(self, name: "windowDrag")
         config.userContentController.add(self, name: "appControl")
+        config.userContentController.add(self, name: "nativePicker")
         // Inject macos-app class (traffic-light inset) and native header drag / double-click zoom bridge.
         let dragJS = """
         document.documentElement.classList.add('macos-app');
@@ -586,6 +588,10 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             }
             return
         }
+        if message.name == "nativePicker", let body = message.body as? [String: Any] {
+            handleNativePicker(body)
+            return
+        }
         guard message.name == "windowDrag", let action = message.body as? String else { return }
         if action == "zoom" {
             window.performZoom(nil)
@@ -595,6 +601,60 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             guard (NSEvent.pressedMouseButtons & 1) != 0 else { return }
             if let ev = lastMouseDownEvent ?? NSApp.currentEvent {
                 window.performDrag(with: ev)
+            }
+        }
+    }
+
+    private func handleNativePicker(_ body: [String: Any]) {
+        let reqId = body["reqId"] as? String ?? ""
+        let kind = body["kind"] as? String ?? "model_dir"
+        let initial = (body["initial"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        let isDir = (kind == "model_dir" || kind == "draft_dir")
+        panel.canChooseDirectories = isDir
+        panel.canChooseFiles = !isDir
+        panel.resolvesAliases = true
+        switch kind {
+        case "model_dir":
+            panel.prompt = "Select"
+            panel.message = "Select local model folder (containing .gguf shards or safetensors)"
+        case "draft_dir":
+            panel.prompt = "Select"
+            panel.message = "Select local DFlash2 draft folder (containing config.json & model.safetensors)"
+        case "mmproj_file":
+            panel.prompt = "Select"
+            panel.message = "Select local mmproj-*.gguf file for vision"
+            if let ggufType = UTType(filenameExtension: "gguf") {
+                panel.allowedContentTypes = [ggufType]
+            }
+        default:
+            panel.prompt = "Select"
+            panel.message = "Select local .gguf model file (shard 00001 for split GGUF)"
+            if let ggufType = UTType(filenameExtension: "gguf") {
+                panel.allowedContentTypes = [ggufType]
+            }
+        }
+        if !initial.isEmpty {
+            let expanded = (initial as NSString).expandingTildeInPath
+            var isD: ObjCBool = false
+            if FileManager.default.fileExists(atPath: expanded, isDirectory: &isD) {
+                let u = URL(fileURLWithPath: expanded)
+                panel.directoryURL = isD.boolValue ? u : u.deletingLastPathComponent()
+            }
+        }
+        panel.beginSheetModal(for: window) { [weak self] result in
+            guard let self else { return }
+            let pickedPath: String? = (result == .OK) ? panel.url?.path : nil
+            let payload: [String: Any] = [
+                "reqId": reqId,
+                "cancelled": result != .OK,
+                "path": pickedPath ?? ""
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: payload),
+               let json = String(data: data, encoding: .utf8) {
+                self.webView.evaluateJavaScript("if (typeof window.__onNativePick === 'function') window.__onNativePick(\(json));", completionHandler: nil)
             }
         }
     }

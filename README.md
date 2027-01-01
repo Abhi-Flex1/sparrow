@@ -68,7 +68,7 @@ Because Sparrow stays under ~6 GB peak footprint (and explicitly protects macOS 
 
 ### 2.2 macOS Desktop App (`Sparrow.dmg` — Easiest, No Terminal Needed)
 
-1. Download `Sparrow-v1.0.0-macos-arm64.dmg` from [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) (single universal build covering M1/M2 Beta and M3+, with built-in one-click auto-updates).
+1. Download `Sparrow-v1.0.1-macos-arm64.dmg` from [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases) (single universal build covering M1/M2 Beta and M3+, with built-in one-click auto-updates).
 2. Open the `.dmg` and drag **`Sparrow.app`** into the **Applications** folder (bundles standalone Python + Metal 4 engine + menu bar monitor + 2-step onboarding).
 3. Double-click **`Sparrow.app`** to launch.
 
@@ -86,11 +86,11 @@ Because Sparrow stays under ~6 GB peak footprint (and explicitly protects macOS 
 
 ### 2.3 Prebuilt CLI Tarball (No Xcode Needed)
 
-1. Download `sparrow-v1.0.0-macos-arm64.tar.gz` from [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases).
+1. Download `sparrow-v1.0.1-macos-arm64.tar.gz` from [GitHub Releases](https://github.com/YanTianlong-01/sparrow/releases).
 2. Extract and remove macOS quarantine attribute (unsigned community build):
    ```bash
-   tar -xzf sparrow-v1.0.0-macos-arm64.tar.gz
-   cd sparrow-v1.0.0
+   tar -xzf sparrow-v1.0.1-macos-arm64.tar.gz
+   cd sparrow-v1.0.1
    xattr -cr .
    ```
 3. Launch the Web Control & Chat Panel:
@@ -143,7 +143,7 @@ SPLASH_CACHE_DELTA=0.3 SPLASH_CACHE_PREDICT=1 \
   --port 8000
 ```
 
-*(Pass `--kv-format nvfp4` on `Qwen4-35B-A3B` for native 4-bit KV cache compression — `6,400 B/tok` vs `11,040 B/tok` in `int8`, ~1.7× more KV capacity; pass `--served-model-name <NAME> --announce-served-name` to customize the model name reported by `/v1/models` and API responses; pass `--api-key <KEY>` to require Bearer / `x-api-key` authentication (default: none). All three are also configurable directly in the Web Control Panel.)*
+*(Pass `--kv-format nvfp4` on `Qwen4-35B-A3B` for native 4-bit KV cache compression — `6,400 B/tok` vs `11,040 B/tok` in `int8`, ~1.7× more KV capacity; pass `--served-model-name <NAME> --announce-served-name` to customize the model name reported by `/v1/models` and API responses; pass `--host 0.0.0.0` to expose the API on your LAN (default: `127.0.0.1`); pass `--api-key <KEY>` to require Bearer / `x-api-key` authentication (default: none). All four are also configurable directly in the Web Control Panel.)*
 
 > [!TIP]
 > **Optional Quality Upgrade: Swap the n-gram (PLE) Shard to `Q8_0` (Zero Extra Peak RAM)**
