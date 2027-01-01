@@ -2,11 +2,13 @@
 """Build a self-contained macOS Sparrow.app and Sparrow.dmg bundle.
 
 Embeds:
-- Native Swift AppKit + WKWebView shell (with Strata menu bar telemetry)
+- Native SwiftUI + AppKit app (chat, monitor, settings, onboarding, menu bar)
 - Compiled Sparrow Metal 4 inference engine (build/splash + *.metallib)
-- Splash 1.9.3 Python server + install modules + Sparrow Strata Web Panel
+- Splash 1.9.3 Python server + install modules + local control panel backend
 - Relocatable standalone Python 3.13 runtime (zero user setup required)
 """
+
+from __future__ import annotations
 
 import argparse
 import hashlib
@@ -41,6 +43,7 @@ def locate_standalone_python(override: str | None) -> Path:
     candidates += [
         Path("/opt/homebrew/opt/splash/libexec/python"),
         ROOT / "python",
+        Path("/Applications/Sparrow.app/Contents/Resources/runtime/python"),
     ]
     for c in candidates:
         py = c / "bin" / "python3"
@@ -87,21 +90,28 @@ def build_swift_binary(out_bin: Path) -> None:
     xcode = Path("/Applications/Xcode.app/Contents/Developer")
     if xcode.exists() and not env.get("DEVELOPER_DIR"):
         env["DEVELOPER_DIR"] = str(xcode)
+    sources = sorted(
+        p for p in DESKTOP.rglob("*.swift")
+        if ".build" not in p.parts and "Tests" not in p.parts
+    )
+    assert sources, "No Swift sources found under desktop/"
     run(
         [
             "xcrun",
             "swiftc",
             "-O",
+            "-swift-version",
+            "5",
             "-parse-as-library",
             "-target",
-            "arm64-apple-macosx14.0",
+            "arm64-apple-macosx26.4",
             "-framework",
             "AppKit",
             "-framework",
-            "WebKit",
+            "SwiftUI",
             "-framework",
             "UniformTypeIdentifiers",
-            str(DESKTOP / "SparrowApp.swift"),
+            *[str(p) for p in sources],
             "-o",
             str(out_bin),
         ],
@@ -156,14 +166,14 @@ def write_info_plist(plist_path: Path, version: str) -> None:
     plist_path.write_text(plist, encoding="utf-8")
 
 
-def stage_runtime(runtime_dir: Path, python_src: Path, version: str) -> None:
+def stage_runtime(runtime_dir: Path, python_src: Path, version: str, engine_src: Path = ROOT / "build") -> None:
     runtime_dir.mkdir(parents=True, exist_ok=True)
     (runtime_dir / "engine").mkdir(parents=True, exist_ok=True)
     (runtime_dir / "docs").mkdir(parents=True, exist_ok=True)
 
     # Core compiled engine
     for f in ("splash", "splash.metallib", "host-step.metallib"):
-        src = ROOT / "build" / f
+        src = engine_src / f
         if src.exists():
             shutil.copy2(src, runtime_dir / "engine" / f)
     assert (runtime_dir / "engine" / "splash").exists(), "Missing build/splash binary"
@@ -459,11 +469,13 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Build Sparrow.app and Sparrow.dmg")
     ap.add_argument("--version", default=DEFAULT_VERSION)
     ap.add_argument("--python-dir", default=None)
+    ap.add_argument("--runtime-dir", default=None,
+                    help="Reuse engine and Python from an existing installed runtime")
     ap.add_argument("--sign", default="-", help="codesign identity (default '-' ad-hoc)")
     ap.add_argument("--no-dmg", action="store_true")
     args = ap.parse_args()
 
-    python_src = locate_standalone_python(args.python_dir)
+    python_src = None if args.runtime_dir else locate_standalone_python(args.python_dir)
     dist = ROOT / "dist"
     dist.mkdir(parents=True, exist_ok=True)
     app_dir = dist / "Sparrow.app"
@@ -483,8 +495,13 @@ def main() -> None:
     compile_app_icon(res_dir)
     write_info_plist(contents / "Info.plist", args.version)
 
-    print(f"3/5 Staging self-contained runtime + Python from {python_src}...", flush=True)
-    stage_runtime(res_dir / "runtime", python_src, args.version)
+    if args.runtime_dir:
+        runtime_src = Path(args.runtime_dir).expanduser().resolve()
+        print(f"3/5 Reusing engine and Python from {runtime_src}...", flush=True)
+        stage_runtime(res_dir / "runtime", runtime_src / "python", args.version, runtime_src / "engine")
+    else:
+        print(f"3/5 Staging self-contained runtime + Python from {python_src}...", flush=True)
+        stage_runtime(res_dir / "runtime", python_src, args.version)
 
     print(f"4/5 Signing Sparrow.app (identity={args.sign})...", flush=True)
     run(["codesign", "--force", "--deep", "--sign", args.sign, str(app_dir)])
