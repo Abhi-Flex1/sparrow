@@ -1885,7 +1885,7 @@ function renderMonitor() {
     .map(([t, v, c]) => `<span><span class="sw" style="background:${c}"></span>${esc(t)}</span><span>${v == null ? "—" : kfmt(v)}</span>`).join("");
   const bar = (t, right, frac, color, mark) => `<div class="barrow"><div class="t">${esc(t)}<span>${esc(right)}</span></div><div class="hbar"><div style="width:${Math.max(0, Math.min(100, frac * 100))}%;background:${color}"></div>${mark != null ? `<div class="mark" style="left:${mark * 100}%"></div>` : ""}</div></div>`;
   $("bars").innerHTML =
-    bar(T("bar_experts"), st && st.slots ? `${fmt(st.slots)} / ${fmt(st.experts)} · ${fmt(st.slots * (st.slot_bytes || 0) / 2 ** 30, 1)} GB` : "—", st && st.slots ? st.slots / st.experts : 0, css("--accent")) +
+    bar(T("bar_experts"), st && st.slots ? `${fmt(st.slots)} / ${fmt(st.experts)} · ${fmt((st.arena_bytes || 0) / 2 ** 30, 1)} GB` : "—", st && st.slots ? st.slots / st.experts : 0, css("--accent")) +
     bar(T("bar_sysmem"), `${fmt(usedMib / 1024, 1)} / ${fmt(h.total_mib / 1024)} GB`, usedMib / h.total_mib, css("--accent")) +
     bar(T("bar_reclaim"), `${fmt(h.reclaimable_mib / 1024, 1)} GB`, h.reclaimable_mib / h.total_mib, h.reclaimable_mib < h.reserve_mib * 1.3 ? css("--warn") : css("--accent"), h.reserve_mib / h.total_mib);
 
@@ -2078,7 +2078,7 @@ function renderAbout() {
     row(T("m_routing"), esc(routingTxt)),
     row(T("m_ctx"), st ? `${fmt(st.context_tokens)} tokens` : `${esc(cfg.context)}`),
     row(T("m_budget"), e.budget ? `${esc(e.budget)} (${cfg.memory === "auto" ? T("mem_auto") : T("mem_manual")})` : "—"),
-    row(T("m_experts"), st && st.slots ? `${fmt(st.slots)} / ${fmt(st.experts)} (${fmt(st.slots * (st.slot_bytes || 0) / 2 ** 30, 1)} GB)` : "—"),
+    row(T("m_experts"), st && st.slots ? `${fmt(st.slots)} / ${fmt(st.experts)} (${fmt((st.arena_bytes || 0) / 2 ** 30, 1)} GB)` : "—"),
     row(T("m_draft"), `DFlash2${st && st.draft_acceptance != null ? ` (${fmt(st.draft_acceptance * 100, 1)}%)` : ""}`),
     row(T("m_proc"), e.pid ? `PID ${e.pid}` : S.external ? T("ph_idle_ext") : T("ph_unloaded")),
   ].join("");

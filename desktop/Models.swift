@@ -194,7 +194,7 @@ struct EngineStatus: Decodable {
     let stateDiskBytes: Double?
     let stateEvictions: Double?
     let draftAcceptance: Double?
-    let slotBytes: Double?
+    let slotBytes: [Double]?
     let arenaBytes: Double?
     let weightsReleased: Bool?
 }
