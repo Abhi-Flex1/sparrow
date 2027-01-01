@@ -1,4 +1,32 @@
 import Foundation
+import SwiftUI
+
+// MARK: - App preferences
+
+enum AppLang: String, CaseIterable {
+    case en
+    case zh
+}
+
+enum AppTheme: String, CaseIterable {
+    case auto
+    case light
+    case dark
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .auto: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+enum AppTab: String, CaseIterable, Hashable {
+    case chat
+    case monitor
+    case settings
+}
 
 // MARK: - Panel API models (decoded with .convertFromSnakeCase)
 
@@ -19,6 +47,7 @@ struct PanelState: Decodable {
     let apiModel: String?
     let apiModelAliases: [String]?
     let apiKeyEnabled: Bool?
+    let lanIp: String?
     let agentSnippets: [String: AgentSnippet]?
     let efforts: [String]?
     let deltaMax: Double?
@@ -29,12 +58,51 @@ struct PanelState: Decodable {
 }
 
 struct SoftwareUpdate: Decodable {
+    let currentVersion: String?
     let state: String
     let latestVersion: String
+    let latestTag: String?
     let hasUpdate, isSkipped, downloaded, canAutoInstall: Bool
     let autoCheck, autoDownload: Bool
     let downloadPercent: Double?
+    let lastCheckedTs: Double?
     let error: String?
+}
+
+struct UpdateDownloadProgress: Decodable {
+    let doneBytes: Double?
+    let totalBytes: Double?
+    let percent: Double?
+    let speedBps: Double?
+    let etaS: Double?
+}
+
+struct UpdateDetail: Decodable {
+    let currentVersion: String
+    let state: String
+    let hasUpdate: Bool
+    let isSkipped: Bool
+    let latestVersion: String
+    let latestTag: String?
+    let releaseName: String?
+    let releaseUrl: String?
+    let releaseNotes: String?
+    let publishedAt: String?
+    let dmgName: String?
+    let dmgUrl: String?
+    let dmgSize: Double?
+    let canAutoInstall: Bool
+    let installReason: String?
+    let appBundle: String?
+    let verifiedSha256: Bool?
+    let downloaded: Bool
+    let download: UpdateDownloadProgress?
+    let error: String?
+    let manualCheck: Bool?
+    let lastCheckedTs: Double?
+    let autoCheck: Bool
+    let autoDownload: Bool
+    let skippedVersion: String?
 }
 
 struct EngineState: Decodable {
@@ -59,6 +127,7 @@ struct EngineSettings: Decodable {
     let memory: String?
     let manualMemory: String?
     let context: String?
+    let host: String?
     let port: Int?
     let apiKey: String?
     let defaultEffort: String?
@@ -218,8 +287,11 @@ struct APIResult: Decodable {
     let path: String?
     let cancelled: Bool?
     let summaryEn: String?
+    let summaryZh: String?
     let warn: Bool?
+    let permissionDenied: Bool?
     let mmproj: String?
+    let draft: String?
 }
 
 struct AgentCheck: Decodable, Identifiable {
@@ -239,6 +311,10 @@ struct LogsResponse: Decodable {
 enum Fmt {
     static func gb(_ bytes: Double) -> String {
         String(format: "%.2f GB", bytes / 1_000_000_000)
+    }
+
+    static func mb(_ bytes: Double) -> String {
+        String(format: "%.1f MB", bytes / 1_048_576)
     }
 
     static func gbFromMib(_ mib: Double) -> String {
@@ -279,23 +355,23 @@ enum Fmt {
         return "\(s)s"
     }
 
-    static func pressure(_ raw: String?) -> String {
+    static func pressure(_ raw: String?, lang: AppLang = .en) -> String {
         switch raw?.lowercased() {
-        case "normal": return "Normal"
-        case "warning": return "Warning"
-        case "critical": return "Critical"
-        case "unknown": return "Unknown"
+        case "normal": return lang == .zh ? "正常" : "Normal"
+        case "warning": return lang == .zh ? "偏高" : "Warning"
+        case "critical": return lang == .zh ? "紧张" : "Critical"
+        case "unknown": return lang == .zh ? "未知" : "Unknown"
         case .some(let v): return v.capitalized
         case nil: return "—"
         }
     }
 
-    static func thermal(_ raw: String?) -> String {
+    static func thermal(_ raw: String?, lang: AppLang = .en) -> String {
         switch raw?.lowercased() {
-        case "nominal": return "Nominal"
-        case "fair": return "Fair"
-        case "serious": return "Serious"
-        case "critical": return "Critical"
+        case "nominal": return lang == .zh ? "凉爽" : "Nominal"
+        case "fair": return lang == .zh ? "温热" : "Fair"
+        case "serious": return lang == .zh ? "偏热" : "Serious"
+        case "critical": return lang == .zh ? "过热" : "Critical"
         case .some(let v): return v.capitalized
         case nil: return "—"
         }
@@ -308,6 +384,22 @@ enum Fmt {
         if raw.hasSuffix("K"), let n = Double(raw.dropLast()) { return n * 1024 }
         if raw.hasSuffix("M"), let n = Double(raw.dropLast()) { return n * 1024 * 1024 }
         return Double(raw) ?? 98304
+    }
+
+    static func relativeChecked(_ ts: Double?, lang: AppLang) -> String {
+        guard let ts, ts > 0 else { return lang == .zh ? "尚未检查" : "Never checked" }
+        let delta = max(0, Date().timeIntervalSince1970 - ts)
+        if delta < 60 { return lang == .zh ? "刚刚" : "Just now" }
+        if delta < 3600 {
+            let m = Int(delta / 60)
+            return lang == .zh ? "\(m) 分钟前" : "\(m)m ago"
+        }
+        if delta < 86400 {
+            let h = Int(delta / 3600)
+            return lang == .zh ? "\(h) 小时前" : "\(h)h ago"
+        }
+        let d = Int(delta / 86400)
+        return lang == .zh ? "\(d) 天前" : "\(d)d ago"
     }
 }
 
@@ -350,8 +442,8 @@ struct Conversation: Codable, Identifiable, Equatable {
     var messages: [ChatMessage] = []
     var usage: ChatUsage?
 
-    var displayTitle: String {
-        title.isEmpty ? "Untitled" : title
+    func displayTitle(lang: AppLang = .en) -> String {
+        title.isEmpty ? (lang == .zh ? "新对话" : "Untitled") : title
     }
 }
 
@@ -376,6 +468,7 @@ struct SettingsDraft: Equatable {
     var memoryMode: String = "auto"
     var manualMemory: String = "7424M"
     var context: String = "96K"
+    var host: String = "127.0.0.1"
     var port: String = "8000"
     var apiKey: String = ""
     var defaultEffort: String = ""
@@ -400,6 +493,7 @@ struct SettingsDraft: Equatable {
         memoryMode = (s.memory == "manual") ? "manual" : "auto"
         manualMemory = s.manualMemory ?? "7424M"
         context = s.context ?? "96K"
+        host = (s.host?.isEmpty == false) ? s.host! : "127.0.0.1"
         port = String(s.port ?? 8000)
         apiKey = s.apiKey ?? ""
         defaultEffort = s.defaultEffort ?? ""
@@ -414,7 +508,8 @@ struct SettingsDraft: Equatable {
     }
 
     func payload() -> [String: Any] {
-        [
+        let h = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        return [
             "model": model.trimmingCharacters(in: .whitespacesAndNewlines),
             "served_model_name": servedModelName.trimmingCharacters(in: .whitespacesAndNewlines),
             "model_dir": modelDir.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -424,6 +519,7 @@ struct SettingsDraft: Equatable {
             "memory": memoryMode,
             "manual_memory": manualMemory.trimmingCharacters(in: .whitespacesAndNewlines),
             "context": context.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+            "host": h.isEmpty ? "127.0.0.1" : h,
             "port": port.trimmingCharacters(in: .whitespacesAndNewlines),
             "api_key": apiKey.trimmingCharacters(in: .whitespacesAndNewlines),
             "default_effort": defaultEffort,

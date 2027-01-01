@@ -10,17 +10,14 @@ struct SparrowApp: App {
         Window("Sparrow", id: "main") {
             MainView()
                 .environmentObject(model)
-                .frame(minWidth: 840, minHeight: 550)
+                .preferredColorScheme(model.theme.colorScheme)
+                .tint(Strata.accent)
+                .frame(minWidth: 900, minHeight: 580)
         }
-        .defaultSize(width: 1080, height: 720)
-        .windowToolbarStyle(.unified(showsTitle: true))
+        .defaultSize(width: 1180, height: 780)
+        .windowStyle(.hiddenTitleBar)
         .commands {
             SparrowCommands(model: model)
-        }
-
-        Settings {
-            SettingsView()
-                .environmentObject(model)
         }
 
         MenuBarExtra {
@@ -49,22 +46,30 @@ final class SparrowAppDelegate: NSObject, NSApplicationDelegate {
 }
 
 struct SparrowCommands: Commands {
-    let model: SparrowModel
+    @ObservedObject var model: SparrowModel
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Chat") {
+            Button(model.L("New Chat", "新建对话")) {
                 openWindow(id: "main")
                 model.newChat()
             }
             .keyboardShortcut("n", modifiers: .command)
         }
+        CommandGroup(replacing: .appSettings) {
+            Button(model.L("Settings…", "设置与关于…")) {
+                openWindow(id: "main")
+                NSApp.activate()
+                model.tab = .settings
+            }
+            .keyboardShortcut(",", modifiers: .command)
+        }
         CommandGroup(after: .appInfo) {
             UpdateButton(model: model)
             Divider()
-            Button("Copy API URL") {
-                model.copyToPasteboard(model.apiBaseURLString, label: "Copied API URL")
+            Button(model.L("Copy API URL", "复制 API 地址")) {
+                model.copyToPasteboard(model.apiBaseURLString, label: model.L("Copied API URL", "已复制 API 地址"))
             }
             .keyboardShortcut("c", modifiers: [.command, .shift])
         }
@@ -98,16 +103,16 @@ struct MenuBarContent: View {
     @Environment(\.openWindow) private var openWindow
 
     private var detailLine: String {
-        guard let state = model.state else { return "Starting local panel…" }
+        guard let state = model.state else { return model.L("Starting local panel…", "正在启动本地面板…") }
         var parts: [String] = []
         if let slots = state.status?.slots, let experts = state.status?.experts, experts > 0 {
-            parts.append("Experts \(Int((slots / experts * 100).rounded()))%")
+            parts.append("\(model.L("Experts", "常驻专家")) \(Int((slots / experts * 100).rounded()))%")
         }
         if let current = state.status?.currentMib {
             parts.append(String(format: "RAM %.1f GB", current / 1024))
         }
         if let hit = state.status?.decodeHit {
-            parts.append(String(format: "Hit %.0f%%", hit * 100))
+            parts.append(String(format: "\(model.L("Hit", "命中")) %.0f%%", hit * 100))
         }
         return parts.isEmpty ? model.statusSummary : parts.joined(separator: " · ")
     }
@@ -116,23 +121,27 @@ struct MenuBarContent: View {
         Label(model.shortModelName, systemImage: model.phase.symbol)
         Text(detailLine)
         Divider()
-        Button("Open Sparrow") {
+        Button(model.L("Open Sparrow", "打开 Sparrow")) {
             openWindow(id: "main")
             NSApp.activate()
         }
-        Button(model.canUnload ? "Unload Model" : "Load Model") {
+        Button(model.canUnload ? model.L("Unload Model", "卸载模型") : model.L("Load Model", "加载模型")) {
             model.toggleLoad()
         }
         .disabled(!model.canToggleLoad)
         Divider()
-        Button("Copy API URL (127.0.0.1:\(model.apiPort)/v1)") {
-            model.copyToPasteboard(model.apiBaseURLString, label: "Copied API URL")
+        Button("\(model.L("Copy API URL", "复制 API 地址")) (127.0.0.1:\(model.apiPort)/v1)") {
+            model.copyToPasteboard(model.apiBaseURLString, label: model.L("Copied API URL", "已复制 API 地址"))
         }
         Divider()
-        SettingsLink { Text("Settings…") }
+        Button(model.L("Settings…", "设置与关于…")) {
+            openWindow(id: "main")
+            NSApp.activate()
+            model.tab = .settings
+        }
         UpdateButton(model: model)
         Divider()
-        Button("Quit Sparrow") {
+        Button(model.L("Quit Sparrow", "退出 Sparrow")) {
             NSApp.terminate(nil)
         }
         .keyboardShortcut("q")
@@ -146,11 +155,10 @@ struct UpdateButton: View {
     var body: some View {
         let update = model.state?.update
         let available = update?.hasUpdate == true && update?.isSkipped == false
-        Button(available ? "Update Available…" : "Check for Updates…") {
+        Button(available ? model.L("Update Available…", "发现新版本…") : model.L("Check for Updates…", "检查更新…")) {
             openWindow(id: "main")
             NSApp.activate()
-            model.showingUpdate = true
-            if !available && update?.state != "downloading" { model.updateAction("check") }
+            model.openUpdateModal(checkIfIdle: !available && update?.state != "downloading")
         }
         .disabled(update == nil || model.updating || model.state?.needsOnboarding == true)
     }

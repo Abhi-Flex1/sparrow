@@ -30,9 +30,17 @@ struct PanelClient {
         try await get("/api/state")
     }
 
+    func fetchUpdateDetail() async throws -> UpdateDetail {
+        try await get("/api/update")
+    }
+
     func fetchLogs() async throws -> [String] {
         let response: LogsResponse = try await get("/api/logs")
         return response.lines ?? []
+    }
+
+    func inspectPath(kind: String, path: String) async throws -> APIResult {
+        try await post("/api/inspect-path", json: ["kind": kind, "path": path], timeout: 15)
     }
 
     func post(_ path: String, json: [String: Any] = [:], timeout: TimeInterval = 120) async throws -> APIResult {
@@ -47,7 +55,6 @@ struct PanelClient {
         guard let http = response as? HTTPURLResponse else { throw PanelClientError.invalidResponse }
         if let result = try? Self.decoder.decode(APIResult.self, from: data) {
             if !(200..<300).contains(http.statusCode) {
-                // Some endpoints return structured failures with ok=false.
                 if result.ok == false || result.message != nil {
                     return result
                 }

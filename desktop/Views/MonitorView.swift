@@ -1,643 +1,478 @@
 import SwiftUI
-import AppKit
-
-struct RunStats {
-    let decode: Double?
-    let prefill: Double?
-    let dmin: Double?
-    let dmax: Double?
-    let pmin: Double?
-    let pmax: Double?
-    let count: Int
-    let avgIn: Double
-    let avgOut: Double
-    let reused: Double
-    let dTok: Double
-    let pTok: Double
-}
+import Charts
 
 struct MonitorView: View {
     @EnvironmentObject private var model: SparrowModel
-    @State private var page = "Overview"
-    @State private var logsExpanded = true
-    @State private var onlyErrors = false
+    @State private var logsExpanded = false
+    @State private var errorsOnly = false
 
-    private var state: PanelState? { model.state }
-    private var requests: [RequestRecord] { state?.requests ?? [] }
-    private var history: [HistoryPoint] { state?.history ?? [] }
+    private var history: [HistoryPoint] { model.state?.history ?? [] }
+    private var st: EngineStatus? { model.state?.status }
+    private var host: HostInfo? { model.state?.host }
+    private var sys: SystemInfo? { model.state?.sys }
+    private var cfg: EngineSettings? { model.state?.engine?.config ?? model.state?.settings }
+
+    private let gridCols = [
+        GridItem(.flexible(minimum: 190), spacing: 12),
+        GridItem(.flexible(minimum: 190), spacing: 12),
+        GridItem(.flexible(minimum: 190), spacing: 12),
+    ]
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if page == "Overview" {
-                    statusCard
-                    metricsGrid
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 390), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
-                        contextCard
-                        barsCard
-                    }
-                    sessionCard
-                } else if page == "Requests" {
-                    requestsCard
-                    attemptsCard
-                } else {
-                    logsCard
-                }
+            VStack(alignment: .leading, spacing: 14) {
+                statusBannerCard
+                metricsGrid
+                contextAndMemoryRow
+                requestsCard
+                logsCard
             }
-            .frame(maxWidth: 980)
+            .frame(maxWidth: 1120)
             .padding(.horizontal, 24)
-            .padding(.vertical, 16)
+            .padding(.vertical, 20)
             .frame(maxWidth: .infinity)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Picker("Monitor", selection: $page) {
-                    ForEach(["Overview", "Requests", "Logs"], id: \.self) { Text($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden()
-            }
-        }
-        .task(id: page) {
-            while page == "Logs" && !Task.isCancelled {
-                await model.refreshLogs()
-                try? await Task.sleep(for: .seconds(2))
-            }
+        .background(Strata.bg)
+        .onAppear {
+            Task { await model.refreshLogs() }
         }
     }
 
-    // MARK: - Status
+    // MARK: - Engine Status Card + 7 Phase Chips
 
-    private var statusCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 10) {
-                Text(model.shortModelName).font(.title3.weight(.semibold))
-                    .lineLimit(1).truncationMode(.middle)
+    private var statusBannerCard: some View {
+        StrataCard(padding: 18, radius: 16) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.L("Engine Status", "引擎运行状态"))
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Strata.text)
+                    Text(model.statusSummary)
+                        .font(.system(size: 13))
+                        .foregroundStyle(model.phase == .error ? Strata.bad : Strata.muted)
+                }
                 Spacer()
-                if let last = requests.first, let tps = last.decodeTps, tps > 0 {
-                    Text("Last response: \(Fmt.number(last.output ?? 0)) tokens · \(String(format: "%.1f", tps)) tok/s")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+                Button {
+                    Task {
+                        await model.refreshStateOnce()
+                        await model.refreshLogs()
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12))
+                        Text(model.L("Refresh", "刷新"))
+                    }
                 }
+                .buttonStyle(StrataSecondaryButtonStyle(compact: true))
             }
-            if model.phase != .idle {
-                Text(model.statusSummary)
-                    .font(.callout)
-                    .foregroundStyle(model.phase == .error ? .red : .secondary)
-                    .textSelection(.enabled)
+
+            // 7 Phase Chips
+            HStack(spacing: 8) {
+                phaseChip(.idle, model.L("Ready", "就绪"))
+                phaseChip(.unloaded, model.L("Unloaded", "未加载"))
+                phaseChip(.loading, model.L("Loading", "加载中"))
+                phaseChip(.reading, model.L("Prefill", "读取中"))
+                phaseChip(.generating, model.L("Decoding", "生成中"))
+                phaseChip(.queued, model.L("Queued", "排队"))
+                phaseChip(.error, model.L("Error", "异常"))
+                Spacer()
             }
-            if model.phase == .loading || model.phase == .reading || model.phase == .unloading {
-                ProgressView()
-                    .progressViewStyle(.linear)
-            }
+            .padding(.top, 2)
         }
     }
 
-    // MARK: - Metrics
-
-    private var stats: RunStats {
-        let done = requests.filter { ($0.decodeTps ?? 0) > 0 && ($0.output ?? 0) > 0 }
-        let dTok = done.reduce(0.0) { $0 + ($1.output ?? 0) }
-        let dSec = done.reduce(0.0) { $0 + (($1.output ?? 0) / max(($1.decodeTps ?? 1), 0.001)) }
-        let long = done.filter { (($0.input ?? 0) - ($0.cached ?? 0)) >= 1000 && ($0.ttftS ?? 0) > 0 }
-        let pTok = long.reduce(0.0) { $0 + (($1.input ?? 0) - ($1.cached ?? 0)) }
-        let pSec = long.reduce(0.0) { $0 + ($1.ttftS ?? 0) }
-        let dList = done.compactMap { $0.decodeTps }
-        let pList = long.compactMap { $0.prefillTps }
-        let allIn = requests.reduce(0.0) { $0 + ($1.input ?? 0) }
-        let allCached = requests.reduce(0.0) { $0 + ($1.cached ?? 0) }
-        return RunStats(
-            decode: dSec > 0 ? dTok / dSec : nil,
-            prefill: pSec > 0 ? pTok / pSec : nil,
-            dmin: dList.min(),
-            dmax: dList.max(),
-            pmin: pList.min(),
-            pmax: pList.max(),
-            count: requests.count,
-            avgIn: requests.isEmpty ? 0 : allIn / Double(requests.count),
-            avgOut: done.isEmpty ? 0 : dTok / Double(done.count),
-            reused: allIn > 0 ? allCached / allIn : 0,
-            dTok: dTok,
-            pTok: pTok
+    private func phaseChip(_ p: RunPhase, _ label: String) -> some View {
+        let on = model.phase == p
+        return HStack(spacing: 5) {
+            Circle()
+                .fill(on ? (p == .idle ? Strata.accent : p.color) : Strata.faint.opacity(0.45))
+                .frame(width: 6.5, height: 6.5)
+            Text(label)
+                .font(.system(size: 12, weight: on ? .semibold : .regular))
+                .foregroundStyle(on ? Strata.text : Strata.muted)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4.5)
+        .background(
+            Capsule().fill(on ? p.pillBackground : Strata.bg)
+        )
+        .overlay(
+            Capsule().strokeBorder(on ? (p == .idle ? Strata.accent.opacity(0.45) : p.color.opacity(0.45)) : Strata.line, lineWidth: 1)
         )
     }
 
-    private var metricsGrid: some View {
-        let s = stats
-        let st = state?.status
-        let host = state?.host
-        let sys = state?.sys
-        let e = state?.engine
+    // MARK: - Metrics Grid (Strata MetricCards + Swift Charts)
 
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 242), spacing: 12, alignment: .top)], spacing: 12) {
+    private var metricsGrid: some View {
+        let lastReq = (model.state?.requests ?? []).last
+        let decodeVal = lastReq?.decodeTps.map { String(format: "%.1f", $0) } ?? "—"
+        let prefillStr = lastReq?.prefillTps.map { String(format: "%.0f tok/s", $0) } ?? "—"
+        let ttftStr = lastReq?.ttftS.map { String(format: "TTFT %.2fs", $0) } ?? "—"
+        let waiting = model.L("Waiting for samples", "等待采样数据")
+
+        let currentGB = st?.currentMib.map { String(format: "%.2f", $0 / 1024) } ?? "—"
+        let limitGB = st?.limitMib.map { String(format: "%.1f GB", $0 / 1024) } ?? (model.state?.engine?.budget ?? "—")
+        let peakGB = st?.peakMib.map { String(format: "%.2f GB", $0 / 1024) } ?? "—"
+
+        let hitVal = st?.decodeHit.map { String(format: "%.1f", $0 * 100) } ?? "—"
+        let prefillHitStr = st?.prefillHit.map { String(format: "%.0f%%", $0 * 100) } ?? "—"
+        let slotsStr = (st?.slots != nil && st?.experts != nil)
+            ? "\(Fmt.number(st!.slots!))/\(Fmt.number(st!.experts!))"
+            : "—"
+
+        let delta = cfg?.cacheDelta ?? 0.3
+        let kvFmt = (cfg?.kvFormat ?? "int8").uppercased()
+        let readGB = st?.readBytes.map { String(format: "%.2f", $0 / 1_000_000_000) } ?? "—"
+        let decRead = st?.decodeReadBytes.map { Fmt.gb($0) } ?? "—"
+        let preRead = st?.prefillReadBytes.map { Fmt.gb($0) } ?? "—"
+
+        return LazyVGrid(columns: gridCols, spacing: 12) {
             MetricCard(
-                title: "Generation",
-                systemImage: "gauge",
-                value: s.decode.map { String(format: "%.1f", $0) } ?? "—",
-                unit: "tok/s",
-                subtitle: "Average prefill: \(s.prefill.map { String(format: "%.0f", $0) } ?? "—") tok/s",
-                spark: requests.reversed().map { $0.decodeTps },
-                color: .accentColor,
-                minValue: 0
+                title: model.L("Model & Routing", "模型与路由"),
+                systemImage: "shippingbox",
+                value: model.shortModelName,
+                subtitle: "ctx \(cfg?.context ?? "96K") · δ=\(String(format: "%g", delta)) · KV \(kvFmt)",
+                waitingLabel: st?.draftAcceptance.map { String(format: "DFlash2 %.1f%%", $0 * 100) } ?? "DFlash2"
             )
+
             MetricCard(
-                title: "GPU",
-                systemImage: "display",
+                title: model.L("Inference Speed", "推理速度"),
+                systemImage: "bolt.fill",
+                value: decodeVal,
+                unit: decodeVal == "—" ? "" : "tok/s",
+                subtitle: "\(model.L("Prefill", "提示词")) \(prefillStr) · \(ttftStr)",
+                spark: (model.state?.requests ?? []).suffix(20).map { $0.decodeTps },
+                color: Strata.accent,
+                fill: true,
+                waitingLabel: waiting
+            )
+
+            MetricCard(
+                title: model.L("GPU Utilization", "GPU 利用率"),
+                systemImage: "cpu",
                 value: sys?.gpuUtil.map { String(format: "%.0f", $0) } ?? "—",
                 unit: "%",
-                subtitle: "\(sys?.chip ?? "Apple Silicon") · \(sys?.gpuCores.map { "\($0) GPU cores" } ?? "GPU")",
-                spark: history.map { $0.gpu },
-                color: .accentColor,
-                minValue: 0,
-                maxValue: 100
-            )
-            MetricCard(
-                title: "Memory",
-                systemImage: "memorychip",
-                value: st?.currentMib.map { String(format: "%.2f", $0 / 1024) } ?? "—",
-                unit: st?.limitMib.map { String(format: "/ %.1f GB", $0 / 1024) } ?? e?.budget ?? "",
-                subtitle: {
-                    if let slots = st?.slots, slots > 0 {
-                        return "\(Fmt.number(slots)) resident experts"
-                    }
-                    return "RAM budget"
-                }(),
-                spark: history.map { $0.current },
-                color: .accentColor,
+                subtitle: "\(sys?.chip ?? "Apple Silicon") · \(sys?.gpuCores.map(String.init) ?? "—") GPU",
+                spark: history.suffix(45).map { $0.gpu },
+                color: Strata.accent,
                 fill: true,
-                minValue: 0
+                minValue: 0,
+                maxValue: 100,
+                waitingLabel: waiting
             )
+
             MetricCard(
-                title: "Expert Cache",
+                title: model.L("Engine Memory", "引擎内存占用"),
+                systemImage: "memorychip",
+                value: currentGB,
+                unit: currentGB == "—" ? "" : "GB",
+                subtitle: "\(model.L("Budget", "预算")) \(limitGB) · \(model.L("Peak", "峰值")) \(peakGB)",
+                spark: history.suffix(45).map { $0.current.map { $0 / 1024.0 } },
+                color: Strata.blue,
+                fill: true,
+                minValue: 0,
+                waitingLabel: waiting
+            )
+
+            MetricCard(
+                title: model.L("Expert Hit Rate", "专家缓存命中率"),
                 systemImage: "target",
-                value: st?.decodeHit.map { String(format: "%.1f", $0 * 100) } ?? "—",
-                unit: "%",
-                subtitle: "Hit rate during generation",
-                spark: history.map { $0.decodeHit.map { $0 * 100 } },
-                color: .accentColor
+                value: hitVal,
+                unit: hitVal == "—" ? "" : "%",
+                subtitle: "\(model.L("Prefill", "读取")) \(prefillHitStr) · \(model.L("Slots", "常驻槽")) \(slotsStr)",
+                spark: history.suffix(45).map { $0.decodeHit.map { $0 * 100.0 } },
+                color: Strata.accent,
+                fill: true,
+                minValue: 0,
+                maxValue: 100,
+                waitingLabel: waiting
             )
+
             MetricCard(
-                title: "Thermal State",
+                title: model.L("Memory Pressure", "系统内存压力"),
+                systemImage: "gauge.medium",
+                value: Fmt.pressure(host?.pressure, lang: model.lang),
+                subtitle: "\(model.L("Reclaimable", "可回收")) \(Fmt.gbFromMib(host?.reclaimableMib ?? 0)) · Swap \(Fmt.gbFromMib(host?.swapUsedMib ?? 0))",
+                spark: history.suffix(45).map { $0.reclaimable.map { $0 / 1024.0 } },
+                color: host?.pressure == "critical" ? Strata.bad : (host?.pressure == "warning" ? Strata.warn : Strata.accent),
+                fill: true,
+                minValue: 0,
+                waitingLabel: waiting
+            )
+
+            MetricCard(
+                title: model.L("System SSD I/O", "系统 SSD 吞吐"),
+                systemImage: "internaldrive",
+                value: sys?.diskReadMbs.map { String(format: "%.0f", $0) } ?? "—",
+                unit: "MB/s",
+                subtitle: "\(model.L("Write", "写入")) \(sys?.diskWriteMbs.map { String(format: "%.0f MB/s", $0) } ?? "—")",
+                spark: history.suffix(45).map { $0.diskRead },
+                color: Strata.blue,
+                fill: true,
+                minValue: 0,
+                waitingLabel: waiting
+            )
+
+            MetricCard(
+                title: model.L("Expert SSD Read", "专家 SSD 读取量"),
+                systemImage: "arrow.down.doc",
+                value: readGB,
+                unit: readGB == "—" ? "" : "GB",
+                subtitle: "\(model.L("Decode", "生成")) \(decRead) · \(model.L("Prefill", "读取")) \(preRead)",
+                spark: history.suffix(45).map { $0.readBytes.map { $0 / 1_000_000_000.0 } },
+                color: Strata.warn,
+                fill: false,
+                minValue: 0,
+                waitingLabel: waiting
+            )
+
+            MetricCard(
+                title: model.L("Thermal & CPU", "温控与 CPU"),
                 systemImage: "thermometer.medium",
-                value: Fmt.thermal(st?.thermal),
-                subtitle: "macOS thermal pressure",
-                spark: history.map { point in
-                    switch point.thermal {
-                    case "nominal": return 0.0
-                    case "fair": return 1.0
-                    case "serious": return 2.0
-                    case "critical": return 3.0
-                    default: return nil
+                value: Fmt.thermal(st?.thermal, lang: model.lang),
+                subtitle: "CPU \(sys?.cpuUtil.map { String(format: "%.0f%%", $0) } ?? "—") · \(sys?.cpuCores.map(String.init) ?? "—") \(model.L("cores", "核心"))",
+                spark: history.suffix(45).map { $0.cpu },
+                color: Strata.muted,
+                fill: true,
+                minValue: 0,
+                maxValue: 100,
+                waitingLabel: waiting
+            )
+        }
+    }
+
+    // MARK: - Context Donut & Host Memory Bars
+
+    private var contextAndMemoryRow: some View {
+        HStack(alignment: .top, spacing: 12) {
+            contextDonutCard
+            memoryBreakdownCard
+        }
+    }
+
+    private var contextDonutCard: some View {
+        let blockTok = st?.kvBlockTokens ?? 32
+        let limit = st?.contextTokens ?? Fmt.contextTokens(cfg?.context)
+        let activeTok = (st?.kvPagesActive ?? 0) * blockTok
+        let cachedTok = (st?.kvPagesCache ?? 0) * blockTok
+        let freeTok = max(0, limit - activeTok - cachedTok)
+        let slices: [(String, Double, Color)] = [
+            (model.L("Active", "活跃"), activeTok, Strata.accent),
+            (model.L("Cached", "缓存"), cachedTok, Strata.blue),
+            (model.L("Free", "空闲"), max(freeTok, (activeTok + cachedTok) == 0 ? 1 : 0), Strata.line),
+        ]
+
+        return InfoCard(title: model.L("Context & Prefix Cache", "上下文与前缀缓存"), systemImage: "circle.dashed") {
+            HStack(spacing: 18) {
+                ZStack {
+                    Chart(slices, id: \.0) { item in
+                        SectorMark(
+                            angle: .value("Tokens", item.1),
+                            innerRadius: .ratio(0.68),
+                            angularInset: 1.2
+                        )
+                        .foregroundStyle(item.2)
                     }
-                },
-                color: .orange,
-                minValue: 0,
-                maxValue: 3
-            )
-            MetricCard(
-                title: "Memory Pressure",
-                systemImage: "bolt.fill",
-                value: Fmt.pressure(host?.pressure),
-                subtitle: String(format: "Swap %.1f / %.1f GB", (host?.swapUsedMib ?? 0) / 1024, (host?.swapTotalMib ?? 0) / 1024),
-                spark: history.map { $0.swap },
-                color: .orange
-            )
-            MetricCard(
-                title: "SSD Throughput",
-                systemImage: "internaldrive",
-                value: sys?.diskReadMbs.map { String(format: $0 < 10 ? "%.1f" : "%.0f", $0) } ?? "—",
-                unit: "MB/s",
-                subtitle: String(format: "System write %.1f MB/s", sys?.diskWriteMbs ?? 0),
-                spark: history.map { $0.diskRead },
-                color: .blue,
-                minValue: 0
-            )
-            MetricCard(
-                title: "Expert SSD Read",
-                systemImage: "internaldrive",
-                value: latestReadRate.map { String(format: "%.0f", $0) } ?? "—",
-                unit: "MB/s",
-                subtitle: st?.readBytes.map { String(format: "%.1f GB total", $0 / 1_000_000_000) } ?? "Streamed experts from SSD",
-                spark: readRateSeries,
-                color: .blue,
-                minValue: 0
-            )
-            MetricCard(
-                title: "CPU",
-                systemImage: "cpu",
-                value: sys?.cpuUtil.map { String(format: "%.0f", $0) } ?? "—",
-                unit: "%",
-                subtitle: "\(sys?.cpuCores.map { "\($0) cores" } ?? "CPU") · \(sys?.chip ?? "")",
-                spark: history.map { $0.cpu },
-                color: .accentColor,
-                minValue: 0,
-                maxValue: 100
-            )
-        }
-    }
-
-    private var readRateSeries: [Double?] {
-        guard history.count > 1 else { return [] }
-        var result: [Double?] = [nil]
-        for i in 1..<history.count {
-            let prev = history[i - 1]
-            let cur = history[i]
-            if let a = prev.readBytes, let b = cur.readBytes, b >= a, let t0 = prev.t, let t1 = cur.t, t1 > t0 {
-                result.append((b - a) / 1_000_000 / (t1 - t0))
-            } else {
-                result.append(nil)
-            }
-        }
-        return result
-    }
-
-    private var latestReadRate: Double? {
-        readRateSeries.last ?? nil
-    }
-
-    // MARK: - Context & bars
-
-    private var contextValues: (active: Double, maxCtx: Double, cached: Double, free: Double) {
-        let st = state?.status
-        let maxCtx = st?.contextTokens ?? 0
-        let block = st?.kvBlockTokens ?? 32
-        let active = (st?.kvPagesActive ?? 0) * block
-        let cached = (st?.kvPagesCache ?? 0) * block
-        let free = max(0, maxCtx - active)
-        return (active, maxCtx, cached, free)
-    }
-
-    private var contextCard: some View {
-        let v = contextValues
-        return InfoCard(title: "Context & Memory", systemImage: "gauge") {
-            HStack(alignment: .center, spacing: 20) {
-                ContextDonut(active: v.active, limit: v.maxCtx)
-                    .frame(width: 136, height: 136)
-                VStack(alignment: .leading, spacing: 7) {
-                    legendRow(color: Color(nsColor: .tertiaryLabelColor), label: "Cached", value: v.maxCtx > 0 ? Fmt.tokens(v.cached) : "—")
-                    legendRow(color: .accentColor, label: "Active", value: v.maxCtx > 0 ? Fmt.tokens(v.active) : "—")
-                    legendRow(color: Color(nsColor: .separatorColor), label: "Free", value: v.maxCtx > 0 ? Fmt.tokens(v.free) : "—")
-                    if let ready = state?.engine?.readyAt {
-                        Divider().padding(.vertical, 2)
-                        Text("Ready since \(TimeLabel.format(ready))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    .frame(width: 96, height: 96)
+                    VStack(spacing: 1) {
+                        Text(Fmt.tokens(activeTok + cachedTok))
+                            .font(.system(size: 14, weight: .bold).monospacedDigit())
+                            .foregroundStyle(Strata.text)
+                        Text("/ \(Fmt.tokens(limit))")
+                            .font(.system(size: 10.5).monospacedDigit())
+                            .foregroundStyle(Strata.muted)
                     }
                 }
-                Spacer(minLength: 0)
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
 
-    private func legendRow(color: Color, label: String, value: String) -> some View {
-        HStack(spacing: 7) {
-            Circle().fill(color).frame(width: 8, height: 8)
-            Text(label)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 10)
-            Text(value)
-                .font(.callout.monospacedDigit())
-        }
-        .frame(minWidth: 138)
-    }
-
-    private var barsCard: some View {
-        let st = state?.status
-        let host = state?.host
-        let totalMib = host?.totalMib ?? 0
-        let reclaimable = host?.reclaimableMib ?? 0
-        let used = max(0, totalMib - reclaimable)
-        let experts = st?.experts ?? 0
-        let slots = st?.slots ?? 0
-        return InfoCard(title: "Memory & Expert Residency", systemImage: "memorychip") {
-            VStack(alignment: .leading, spacing: 12) {
-                ProgressRow(
-                    title: "Resident experts",
-                    detail: experts > 0 ? String(format: "%@ / %@ · %.1f GB", Fmt.number(slots), Fmt.number(experts), slots * (st?.slotBytes ?? 0) / 1_073_741_824) : "—",
-                    fraction: experts > 0 ? slots / experts : 0,
-                    tint: .accentColor
-                )
-                ProgressRow(
-                    title: "System memory used",
-                    detail: totalMib > 0 ? String(format: "%.1f / %.1f GB", used / 1024, totalMib / 1024) : "—",
-                    fraction: totalMib > 0 ? used / totalMib : 0,
-                    tint: .accentColor
-                )
-                ProgressRow(
-                    title: "Reclaimable memory",
-                    detail: totalMib > 0 ? String(format: "%.1f GB (macOS reserve %@ MiB)", reclaimable / 1024, Fmt.number(host?.reserveMib ?? 0)) : "—",
-                    fraction: totalMib > 0 ? reclaimable / totalMib : 0,
-                    tint: reclaimable < (host?.reserveMib ?? 0) * 1.3 ? .orange : .accentColor
-                )
-                if let st, let hit = st.decodeHit {
-                    ProgressRow(
-                        title: "Decode expert cache hit rate",
-                        detail: String(format: "%.1f%%", hit * 100),
-                        fraction: hit,
-                        tint: .accentColor
+                VStack(alignment: .leading, spacing: 5) {
+                    legendDot(Strata.accent, model.L("Active KV", "活跃 KV"), "\(Fmt.tokens(activeTok)) tok")
+                    legendDot(Strata.blue, model.L("Prefix Cache", "前缀缓存"), "\(Fmt.tokens(cachedTok)) tok")
+                    Divider().padding(.vertical, 2)
+                    StatRow(
+                        label: model.L("Reused tokens", "复用提示词"),
+                        value: st?.cacheReusedTokens.map { Fmt.number($0) } ?? "0"
+                    )
+                    StatRow(
+                        label: model.L("Persistent disk state", "持久化冷会话"),
+                        value: st?.stateDiskBytes.map { Fmt.mb($0) } ?? "0 MB"
                     )
                 }
             }
         }
-        .frame(maxWidth: .infinity)
     }
 
-    // MARK: - Session cache
+    private func legendDot(_ color: Color, _ label: String, _ value: String) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 7.5, height: 7.5)
+            Text(label).font(.system(size: 12.5)).foregroundStyle(Strata.muted)
+            Spacer()
+            Text(value).font(.system(size: 12.5, weight: .semibold).monospacedDigit()).foregroundStyle(Strata.text)
+        }
+    }
 
-    private var sessionCard: some View {
-        let st = state?.status
-        let reused = requests.filter { ($0.cached ?? 0) > 0 }.count
-        let stateBytes = ((st?.stateBytes ?? 0) + (st?.stateDiskBytes ?? 0)) / 1_048_576
-        let lastReq = requests.first
-        let reusePct: String = {
-            guard let prompt = st?.cachePromptTokens, prompt > 0, let cached = st?.cacheReusedTokens else { return "—" }
-            return String(format: "%@ tok (%.0f%%)", Fmt.number(cached), cached / prompt * 100)
-        }()
-        let draftAcceptance: String = {
-            guard let acc = st?.draftAcceptance, !requests.isEmpty else { return "—" }
-            return String(format: "%.1f%%", acc * 100)
-        }()
-        return InfoCard(title: "Prefix & Session Cache", systemImage: "square.stack.3d.up.fill") {
-            HStack(alignment: .top, spacing: 26) {
-                VStack(alignment: .leading, spacing: 5) {
-                    StatRow(label: "Prefix reuse", value: requests.isEmpty ? "—" : "\(reused) / \(requests.count) requests")
-                    StatRow(label: "Cached state entries", value: st?.stateEntries.map { Fmt.number($0) } ?? "—")
-                    StatRow(label: "Cached state size", value: st == nil ? "—" : String(format: "%.0f MB", stateBytes))
-                }
-                .frame(maxWidth: .infinity)
-                VStack(alignment: .leading, spacing: 5) {
-                    StatRow(label: "Last request cached", value: lastReq.map { "\(Fmt.number($0.cached ?? 0)) / \(Fmt.number($0.input ?? 0)) tok" } ?? "—")
-                    StatRow(label: "Session reused tokens", value: reusePct)
-                    StatRow(label: "Cache hits / evictions", value: st == nil ? "—" : "\(Fmt.number(st?.cacheHits ?? 0)) / \(Fmt.number(st?.stateEvictions ?? 0))")
-                    StatRow(label: "Draft acceptance", value: draftAcceptance)
-                }
-                .frame(maxWidth: .infinity)
+    private var memoryBreakdownCard: some View {
+        let total = max(1, host?.totalMib ?? 16384)
+        let engineMib = st?.currentMib ?? 0
+        let wiredMib = host?.wiredMib ?? 0
+        let compMib = host?.compressedMib ?? 0
+        let reclaimMib = host?.reclaimableMib ?? 0
+        let swapMib = host?.swapUsedMib ?? 0
+
+        return InfoCard(title: model.L("Unified Memory Breakdown", "统一内存分布"), systemImage: "chart.bar.xaxis", trailing: Fmt.gbFromMib(total)) {
+            VStack(spacing: 9) {
+                memBar(model.L("Sparrow Engine", "Sparrow 引擎"), engineMib, total, Strata.accent)
+                memBar(model.L("Reclaimable (Available)", "可回收可用内存"), reclaimMib, total, Strata.blue)
+                memBar(model.L("Wired (macOS)", "联动内存 (Wired)"), wiredMib, total, Strata.warn)
+                memBar(model.L("Compressed", "压缩内存"), compMib, total, Strata.muted)
+                memBar("Swap", swapMib, max(1024, host?.swapTotalMib ?? 4096), swapMib > 2048 ? Strata.bad : Strata.faint)
             }
         }
     }
 
-    // MARK: - Requests
-
-    private struct RequestRow: Identifiable {
-        let index: Int
-        let record: RequestRecord
-        var id: Int { index }
+    private func memBar(_ label: String, _ mib: Double, _ total: Double, _ color: Color) -> some View {
+        let frac = max(0, min(1, mib / max(1, total)))
+        return VStack(spacing: 4) {
+            HStack {
+                Text(label).font(.system(size: 12)).foregroundStyle(Strata.muted)
+                Spacer()
+                Text(Fmt.gbFromMib(mib))
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Strata.text)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Strata.bg).overlay(Capsule().strokeBorder(Strata.line, lineWidth: 0.7))
+                    Capsule().fill(color).frame(width: max(4, geo.size.width * CGFloat(frac)))
+                }
+            }
+            .frame(height: 6)
+        }
     }
 
-    private var requestRows: [RequestRow] {
-        Array(requests.prefix(50).enumerated()).map { RequestRow(index: $0.offset, record: $0.element) }
-    }
+    // MARK: - Recent Requests Table
 
     private var requestsCard: some View {
-        let rows = requestRows
-        let s = stats
-        return InfoCard(title: "Recent Requests", systemImage: "list.number") {
-            if rows.isEmpty {
-                ContentUnavailableView {
-                    Label("No Requests Yet", systemImage: "tray")
-                } description: {
-                    Text("Requests sent to the local API will appear here.")
-                }
-                .frame(maxWidth: .infinity, minHeight: 140)
+        let reqs = Array((model.state?.requests ?? []).reversed().prefix(15))
+        return InfoCard(title: model.L("Recent Requests", "最近推理请求"), systemImage: "list.bullet.rectangle", trailing: "\(reqs.count)") {
+            if reqs.isEmpty {
+                Text(model.L("No completed requests yet.", "尚无已完成的推理请求。"))
+                    .font(.system(size: 13))
+                    .foregroundStyle(Strata.faint)
+                    .padding(.vertical, 8)
             } else {
-                Table(rows) {
-                    TableColumn("Time") { row in
-                        Text(row.record.time ?? "—").monospacedDigit()
+                VStack(spacing: 0) {
+                    // Header
+                    HStack {
+                        Text(model.L("Time", "时间")).frame(width: 72, alignment: .leading)
+                        Text(model.L("Status", "状态")).frame(width: 68, alignment: .leading)
+                        Text(model.L("Input", "输入")).frame(width: 96, alignment: .trailing)
+                        Text(model.L("Output", "输出")).frame(width: 66, alignment: .trailing)
+                        Text("TTFT").frame(width: 68, alignment: .trailing)
+                        Text(model.L("Prefill", "Prefill")).frame(width: 88, alignment: .trailing)
+                        Text(model.L("Decode", "Decode")).frame(width: 88, alignment: .trailing)
+                        Text(model.L("Hit", "命中率")).frame(width: 64, alignment: .trailing)
+                        Spacer()
+                        Text(model.L("Duration", "耗时")).frame(width: 66, alignment: .trailing)
                     }
-                    .width(min: 64, ideal: 72)
-                    TableColumn("Status") { row in
-                        Text(statusLabel(row.record.status))
-                            .foregroundStyle(statusColor(row.record.status))
-                    }
-                    .width(min: 66, ideal: 78)
-                    TableColumn("Input") { row in
-                        Text(Fmt.number(row.record.input ?? 0)).monospacedDigit()
-                    }
-                    .width(min: 50, ideal: 62)
-                    TableColumn("Cached") { row in
-                        Text(Fmt.number(row.record.cached ?? 0)).monospacedDigit()
-                    }
-                    .width(min: 50, ideal: 62)
-                    TableColumn("Output") { row in
-                        Text(row.record.output.map { Fmt.number($0) } ?? "—").monospacedDigit()
-                    }
-                    .width(min: 50, ideal: 62)
-                    TableColumn("Prefill") { row in
-                        Text(row.record.prefillTps.map { String(format: "%.1f", $0) } ?? "—").monospacedDigit()
-                    }
-                    .width(min: 50, ideal: 60)
-                    TableColumn("Decode") { row in
-                        Text(row.record.decodeTps.map { String(format: "%.1f", $0) } ?? "—").monospacedDigit()
-                    }
-                    .width(min: 50, ideal: 60)
-                    TableColumn("Hit") { row in
-                        Text(row.record.hit.map { String(format: "%.1f%%", $0 * 100) } ?? "—").monospacedDigit()
-                    }
-                    .width(min: 48, ideal: 58)
-                    TableColumn("Duration") { row in
-                        Text(row.record.durationS.map { String(format: "%.1f s", $0) } ?? "—").monospacedDigit()
-                    }
-                    .width(min: 54, ideal: 68)
-                }
-                .frame(height: 360)
-                if let readyAt = state?.engine?.readyAt, s.count > 0 {
-                    Text("\(s.count) req · \(Fmt.number(s.pTok)) in\(s.prefill.map { String(format: " (%.0f t/s)", $0) } ?? "") · \(Fmt.number(s.dTok)) out\(s.decode.map { String(format: " (%.1f t/s)", $0) } ?? "") · since \(TimeLabel.format(readyAt))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 4)
-                }
-            }
-        }
-    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Strata.muted)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
+                    .background(Strata.bg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-    private func statusLabel(_ status: String?) -> String {
-        switch status {
-        case "done": return "Done"
-        case "cancelled": return "Cancelled"
-        case "length": return "Length"
-        case .some(let s): return s.capitalized
-        case nil: return "—"
-        }
-    }
-
-    private func statusColor(_ status: String?) -> Color {
-        switch status {
-        case "done": return .green
-        case "cancelled": return .red
-        case "length": return .orange
-        default: return .secondary
-        }
-    }
-
-    // MARK: - Startup attempts
-
-    private struct AttemptRow: Identifiable {
-        let index: Int
-        let attempt: StartupAttempt
-        var id: Int { index }
-    }
-
-    private var attemptsCard: some View {
-        let attempts = state?.engine?.attempts ?? []
-        let rows = Array(attempts.enumerated()).map { AttemptRow(index: $0.offset, attempt: $0.element) }
-        return Group {
-            if !rows.isEmpty {
-                InfoCard(title: "Startup Budget Attempts", systemImage: "list.bullet.rectangle") {
-                    Table(rows) {
-                        TableColumn("Time") { row in Text(row.attempt.time ?? "—").monospacedDigit() }
-                            .width(min: 60, ideal: 72)
-                        TableColumn("Budget") { row in Text(row.attempt.budget ?? "—") }
-                            .width(min: 55, ideal: 68)
-                        TableColumn("Reclaimable") { row in
-                            Text(row.attempt.reclaimableBefore.map { Fmt.mib($0) } ?? "—").monospacedDigit()
+                    ForEach(Array(reqs.enumerated()), id: \.offset) { _, r in
+                        HStack {
+                            Text(r.time ?? "—").frame(width: 72, alignment: .leading)
+                            Text(r.status ?? "ok")
+                                .foregroundStyle((r.status ?? "ok") == "ok" ? Strata.accent : Strata.bad)
+                                .frame(width: 68, alignment: .leading)
+                            Text(inputCell(r)).frame(width: 96, alignment: .trailing)
+                            Text(r.output.map { Fmt.number($0) } ?? "—").frame(width: 66, alignment: .trailing)
+                            Text(r.ttftS.map { String(format: "%.2fs", $0) } ?? "—").frame(width: 68, alignment: .trailing)
+                            Text(r.prefillTps.map { String(format: "%.0f t/s", $0) } ?? "—").frame(width: 88, alignment: .trailing)
+                            Text(r.decodeTps.map { String(format: "%.1f t/s", $0) } ?? "—")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Strata.accent)
+                                .frame(width: 88, alignment: .trailing)
+                            Text(r.hit.map { String(format: "%.0f%%", $0 * 100) } ?? "—").frame(width: 64, alignment: .trailing)
+                            Spacer()
+                            Text(r.durationS.map { String(format: "%.1fs", $0) } ?? "—").frame(width: 66, alignment: .trailing)
                         }
-                        .width(min: 70, ideal: 86)
-                        TableColumn("Refusals") { row in
-                            Text("\(row.attempt.refusals ?? 0)").monospacedDigit()
-                        }
-                        .width(min: 50, ideal: 58)
-                        TableColumn("At Refusal") { row in
-                            Text(row.attempt.reclaimableAtRefusal.map { Fmt.mib($0) } ?? "—").monospacedDigit()
-                        }
-                        .width(min: 60, ideal: 76)
-                        TableColumn("Result") { row in
-                            Text(resultLabel(row.attempt.result))
-                                .foregroundStyle(resultColor(row.attempt.result))
-                        }
-                        .width(min: 56, ideal: 74)
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(Strata.text)
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 8)
+                        Rectangle().fill(Strata.line2).frame(height: 1)
                     }
-                    .frame(height: min(190, CGFloat(max(rows.count, 1)) * 26 + 34))
                 }
             }
         }
     }
 
-    private func resultLabel(_ result: String?) -> String {
-        switch result {
-        case "starting": return "Starting"
-        case "ready": return "Ready"
-        case "exited": return "Exited"
-        case "refused": return "Refused"
-        case "cancelled": return "Cancelled"
-        case .some(let r): return r.capitalized
-        case nil: return "—"
+    private func inputCell(_ r: RequestRecord) -> String {
+        let inp = r.input.map { Fmt.tokens($0) } ?? "—"
+        if let c = r.cached, c > 0 {
+            return "\(inp) (\(Fmt.tokens(c)))"
         }
+        return inp
     }
 
-    private func resultColor(_ result: String?) -> Color {
-        switch result {
-        case "ready": return .green
-        case "refused", "exited": return .red
-        case "starting": return .orange
-        default: return .secondary
-        }
-    }
-
-    // MARK: - Logs
+    // MARK: - Collapsible Engine Logs
 
     private var logsCard: some View {
-        InfoCard(title: "Engine Logs", systemImage: "doc.text.magnifyingglass") {
-            DisclosureGroup(isExpanded: $logsExpanded) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Toggle("Errors and panel messages only", isOn: $onlyErrors)
-                            .toggleStyle(.checkbox)
-                        Spacer()
-                        Button {
-                            Task { await model.refreshLogs() }
-                        } label: {
-                            Label("Refresh", systemImage: "arrow.clockwise")
-                        }
-                        .controlSize(.small)
+        let lines = errorsOnly
+            ? model.logs.filter { let l = $0.lowercased(); return l.contains("error") || l.contains("refus") || l.contains("fail") || l.contains("warn") }
+            : model.logs
+
+        return StrataCard(padding: 16, radius: 16) {
+            HStack {
+                Button {
+                    logsExpanded.toggle()
+                    if logsExpanded { Task { await model.refreshLogs() } }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: logsExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Strata.muted)
+                        Text(model.L("Engine Logs", "引擎运行日志"))
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(Strata.text)
+                        StrataBadge(text: "\(model.logs.count)", fg: Strata.muted, bg: Strata.bg)
                     }
-                    let filtered = onlyErrors
-                        ? model.logs.filter { $0.localizedCaseInsensitiveContains("error") || $0.hasPrefix("== panel") }
-                        : model.logs
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 1) {
-                            ForEach(Array(filtered.suffix(600).enumerated()), id: \.offset) { _, line in
-                                Text(line)
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(logColor(line))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                        .padding(8)
-                    }
-                    .frame(height: 420)
-                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(nsColor: .separatorColor).opacity(0.4), lineWidth: 0.5))
                 }
-                .padding(.top, 8)
-            } label: {
-                Text(logsExpanded ? "Hide log output" : "Show log output (\(model.logs.count) lines)")
-                    .font(.callout)
-            }
-        }
-    }
+                .buttonStyle(.plain)
 
-    private func logColor(_ line: String) -> Color {
-        if line.localizedCaseInsensitiveContains("error") { return .red }
-        if line.hasPrefix("== panel") { return .accentColor }
-        return .primary
-    }
-}
-
-// MARK: - Monitor subviews
-
-struct ContextDonut: View {
-    let active: Double
-    let limit: Double
-
-    var body: some View {
-        let fraction = limit > 0 ? max(0, min(1, active / limit)) : 0
-        ZStack {
-            Circle()
-                .stroke(Color(nsColor: .separatorColor).opacity(0.25), lineWidth: 14)
-            Circle()
-                .trim(from: 0, to: max(0.001, fraction))
-                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 14, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            VStack(spacing: 2) {
-                Text(limit > 0 ? "\(Int((fraction * 100).rounded()))%" : "—")
-                    .font(.title2.weight(.semibold))
-                    .monospacedDigit()
-                Text(limit > 0 ? "\(Fmt.tokens(active)) / \(Fmt.tokens(limit))" : modelUnloaded)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-        }
-        .padding(10)
-    }
-
-    private var modelUnloaded: String { "Not loaded" }
-}
-
-struct ProgressRow: View {
-    let title: String
-    let detail: String
-    let fraction: Double
-    let tint: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title)
-                    .font(.callout)
                 Spacer()
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+
+                if logsExpanded {
+                    Toggle(model.L("Errors only", "仅看错误/警告"), isOn: $errorsOnly)
+                        .font(.system(size: 12))
+                        .toggleStyle(.checkbox)
+                    Button(model.L("Refresh", "刷新")) {
+                        Task { await model.refreshLogs() }
+                    }
+                    .buttonStyle(StrataSecondaryButtonStyle(compact: true))
+                    Button(model.L("Copy", "复制")) {
+                        model.copyToPasteboard(lines.joined(separator: "\n"), label: model.L("Copied logs", "已复制日志"))
+                    }
+                    .buttonStyle(StrataSecondaryButtonStyle(compact: true))
+                }
             }
-            ProgressView(value: max(0, min(1, fraction)))
-                .progressViewStyle(.linear)
-                .tint(tint)
+
+            if logsExpanded {
+                ScrollView {
+                    Text(lines.isEmpty ? model.L("(No log entries)", "（暂无日志记录）") : lines.joined(separator: "\n"))
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Strata.text)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                }
+                .frame(height: 220)
+                .background(Strata.bg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Strata.line, lineWidth: 1))
+            }
         }
     }
 }

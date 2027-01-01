@@ -1,8 +1,10 @@
 import SwiftUI
 import AppKit
 
+/// Strata-styled "Connect Your Tools" card embedded inside SettingsView (matches panel/index.html).
 struct ConnectView: View {
     @EnvironmentObject private var model: SparrowModel
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var agent = "dsh"
     @State private var agentMessage: String?
@@ -15,146 +17,195 @@ struct ConnectView: View {
     private var cfg: EngineSettings? {
         model.state?.engine?.config ?? model.state?.settings
     }
-
     private var baseURL: String { model.apiRootURLString }
     private var openAIURL: String { model.apiBaseURLString }
     private var apiModel: String { model.state?.apiModel ?? model.state?.model ?? "Qwen4-35B-A3B" }
     private var apiKey: String { cfg?.apiKey ?? "" }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                connectionsCard
-                harnessCard
-                DisclosureGroup("Model and Mac Details") {
-                    modelCard
-                    macCard
-                }.font(.headline)
-            }
-            .frame(maxWidth: 820)
-            .padding(24)
-            .frame(maxWidth: .infinity)
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button {
-                    Task { await model.refreshStateOnce() }
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
+        InfoCard(title: model.L("Connect Your Tools", "接入第三方工具与 Agent Harness"), systemImage: "network") {
+            Text(model.isUsable
+                 ? model.L("Point any OpenAI- or Anthropic-compatible client to Sparrow below.", "以下本地地址可直接接入各类支持 OpenAI / Anthropic 协议的客户端与编程 Agent。")
+                 : model.L("Load the model to accept local API requests from coding agents and apps.", "加载模型后即可接受来自编程 Agent 或其他工具的本地 API 请求。"))
+                .font(.system(size: 13))
+                .foregroundStyle(Strata.muted)
+
+            VStack(spacing: 2) {
+                copyRow(model.L("OpenAI API Base", "OpenAI 兼容地址"), openAIURL, copy: openAIURL)
+                if let lanURL = model.lanOpenAIURLString {
+                    copyRow(model.L("LAN OpenAI API", "局域网 OpenAI 地址"), lanURL, copy: lanURL)
                 }
-                .help("Refresh engine information")
-            }
-        }
-    }
-
-    // MARK: - Cards
-
-    private var modelCard: some View {
-        let e = model.state?.engine
-        let st = model.state?.status
-        let version = model.state?.version ?? "—"
-        let delta = cfg?.cacheDelta ?? 0
-        let swap = cfg?.prefillSwap ?? true
-        let routing = delta > 0
-            ? "Cache-aware (δ = \(String(format: "%g", delta)), B3 swap \(swap ? "ON" : "OFF"))"
-            : "Exact (δ = 0, B3 swap \(swap ? "ON" : "OFF"))"
-        let modelName = cfg?.model ?? model.state?.model ?? "—"
-        let expertsLine: String = {
-            if let slots = st?.slots, let experts = st?.experts, experts > 0 {
-                return String(format: "%@ / %@ (%.1f GB)", Fmt.number(slots), Fmt.number(experts), slots * (st?.slotBytes ?? 0) / 1_073_741_824)
-            }
-            return "—"
-        }()
-        let draftLine: String = {
-            if let acc = st?.draftAcceptance {
-                return String(format: "DFlash2 (%.1f%% acceptance)", acc * 100)
-            }
-            return "DFlash2"
-        }()
-        let processLine: String = {
-            if let pid = e?.pid { return "PID \(pid)" }
-            return model.externalEngine ? "External engine" : (e?.state == "ready" ? "Running" : "Not loaded")
-        }()
-        return InfoCard(title: "Model & Engine", systemImage: "shippingbox") {
-            VStack(alignment: .leading, spacing: 2) {
-                StatRow(label: "Model", value: modelName)
-                if apiModel != modelName {
-                    StatRow(label: "API model", value: apiModel)
-                }
-                StatRow(label: "Engine", value: "Sparrow \(version)")
-                StatRow(label: "Routing", value: routing)
-                StatRow(label: "Context", value: st?.contextTokens.map { "\(Fmt.number($0)) tokens" } ?? (cfg?.context ?? "—"))
-                StatRow(label: "Budget", value: e?.budget.map { "\($0) (\(cfg?.memory == "manual" ? "Manual" : "Auto"))" } ?? "—")
-                StatRow(label: "Resident experts", value: expertsLine)
-                StatRow(label: "Speculative decoding", value: draftLine)
-                StatRow(label: "Process", value: processLine)
-            }
-        }
-    }
-
-    private var macCard: some View {
-        let sys = model.state?.sys
-        let host = model.state?.host
-        return InfoCard(title: "This Mac", systemImage: "laptopcomputer") {
-            VStack(alignment: .leading, spacing: 2) {
-                StatRow(label: "Chip", value: "\(sys?.chip ?? "Apple Silicon") · \(sys?.cpuCores.map(String.init) ?? "—") CPU / \(sys?.gpuCores.map(String.init) ?? "—") GPU")
-                StatRow(label: "Memory", value: String(format: "%.0f GB Unified Memory", (host?.totalMib ?? 0) / 1024))
-                StatRow(label: "Reclaimable", value: String(format: "%.0f MiB (macOS reserve: %@ MiB)", host?.reclaimableMib ?? 0, Fmt.number(host?.reserveMib ?? 0)))
-                StatRow(label: "Swap", value: String(format: "%.1f / %.1f GB", (host?.swapUsedMib ?? 0) / 1024, (host?.swapTotalMib ?? 0) / 1024))
-            }
-        }
-    }
-
-    private var connectionsCard: some View {
-        InfoCard(title: "Local API", systemImage: "network") {
-            Text(model.isUsable ? "Use these addresses to connect apps on this Mac." : "Load the model to accept requests from apps on this Mac.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                copyRow("OpenAI API base", openAIURL, copy: openAIURL)
-                copyRow("Anthropic API base", baseURL, copy: baseURL)
-                copyRow("Model name", apiModel, copy: apiModel)
+                copyRow(model.L("Anthropic API Base", "Anthropic 兼容地址"), baseURL, copy: baseURL)
+                copyRow(model.L("API Model Name", "API 模型名称"), apiModel, copy: apiModel)
                 if apiKey.isEmpty {
-                    copyRow("API key", "Not required", copy: nil)
+                    copyRow("API Key", model.L("Not required (local)", "未设置（本机免密钥）"), copy: nil)
                 } else {
-                    copyRow("API key", maskedKey(apiKey), copy: apiKey)
+                    copyRow("API Key", maskedKey(apiKey), copy: apiKey)
+                }
+            }
+            .padding(.top, 2)
+
+            Rectangle().fill(Strata.line2).frame(height: 1).padding(.vertical, 6)
+
+            // One-click Agent Harness Tabs
+            HStack {
+                Text(model.L("One-click Agent Harness Setup", "一键接入编程 Agent"))
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Strata.text)
+                Spacer()
+                HStack(spacing: 3) {
+                    agentTab("dsh", "DeepSeek Harness")
+                    agentTab("claude", "Claude Code")
+                    agentTab("codex", "Codex CLI")
+                    agentTab("opencode", "OpenCode")
+                }
+                .padding(3)
+                .background(Strata.bg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Strata.line, lineWidth: 1))
+            }
+
+            Text(agentDescription)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Strata.muted)
+
+            ScrollView(.vertical) {
+                Text(verbatim: apiKey.isEmpty ? agentText : agentText.replacingOccurrences(of: apiKey, with: "••••••••"))
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Strata.text)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            }
+            .frame(height: 168)
+            .background(Strata.bg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Strata.line, lineWidth: 1))
+
+            HStack(spacing: 8) {
+                Button {
+                    model.copyToPasteboard(agentText, label: model.L("Copied snippet", "已复制配置命令"))
+                } label: {
+                    Label(model.L("Copy Snippet", "复制配置"), systemImage: "doc.on.doc")
+                }
+                .buttonStyle(StrataSecondaryButtonStyle(compact: true))
+                .disabled(agentText.isEmpty)
+
+                if agent == "dsh" {
+                    Button {
+                        confirmSetup = true
+                    } label: {
+                        if isApplying {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label(model.L("Write ~/.dsh/cordis.patch.yml", "一键写入 ~/.dsh/cordis.patch.yml"), systemImage: "square.and.arrow.down")
+                        }
+                    }
+                    .buttonStyle(StrataPrimaryButtonStyle(compact: true))
+                    .disabled(isApplying || !model.panelReady)
+                    .alert(model.L("Configure DeepSeek Harness?", "写入 DeepSeek Harness 配置？"), isPresented: $confirmSetup) {
+                        Button(model.L("Write Config", "确认写入")) { applyDsh() }
+                        Button(model.L("Cancel", "取消"), role: .cancel) {}
+                    } message: {
+                        Text(model.L(
+                            "Sparrow will merge into ~/.dsh/cordis.patch.yml and keep a backup of any existing file.",
+                            "将合并更新 ~/.dsh/cordis.patch.yml，并自动备份已有配置。"
+                        ))
+                    }
+                }
+
+                Button {
+                    testConnection()
+                } label: {
+                    if isTesting {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text(model.L("Testing…", "检测中…"))
+                        }
+                    } else {
+                        Label(model.L("Test API & Tool Calling", "测试 API 与工具调用"), systemImage: "checkmark.shield")
+                    }
+                }
+                .buttonStyle(StrataSecondaryButtonStyle(compact: true))
+                .disabled(isTesting || !model.isUsable)
+
+                Spacer()
+            }
+
+            if let agentMessage {
+                Label(agentMessage, systemImage: agentOK ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(agentOK ? Strata.accent : Strata.bad)
+                    .textSelection(.enabled)
+            }
+
+            if !checks.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(checks) { check in
+                        let ok = check.ok == true
+                        HStack(spacing: 5) {
+                            Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            Text(check.name ?? "Check")
+                            Text("\(Int((check.ms ?? 0).rounded()))ms")
+                                .monospacedDigit()
+                        }
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(ok ? Strata.accent : Strata.bad)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4.5)
+                        .background(ok ? Strata.accentSoft : Strata.badSoft, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder((ok ? Strata.accent : Strata.bad).opacity(0.45), lineWidth: 1))
+                    }
                 }
             }
         }
+    }
+
+    private func agentTab(_ id: String, _ title: String) -> some View {
+        let on = agent == id
+        return Button {
+            agent = id
+        } label: {
+            Text(title)
+                .font(.system(size: 12, weight: on ? .semibold : .medium))
+                .foregroundStyle(on ? Strata.text : Strata.muted)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? Strata.card : .clear))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(on ? Strata.line : .clear, lineWidth: 1))
+                .shadow(color: (on && colorScheme == .light) ? .black.opacity(0.04) : .clear, radius: 2, y: 1)
+        }
+        .buttonStyle(.plain)
     }
 
     private func copyRow(_ label: String, _ value: String, copy: String?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(label)
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 13))
+                .foregroundStyle(Strata.muted)
             Spacer(minLength: 12)
             Text(value)
-                .font(.callout.monospaced())
+                .font(.system(size: 12.5, design: .monospaced))
+                .foregroundStyle(Strata.text)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .textSelection(.enabled)
             if let copy {
                 Button {
-                    model.copyToPasteboard(copy, label: "Copied \(label)")
+                    model.copyToPasteboard(copy, label: "\(model.L("Copied", "已复制")) \(label)")
                 } label: {
                     Image(systemName: "doc.on.doc")
-                        .font(.caption)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Strata.muted)
                 }
-                .buttonStyle(.borderless)
-                .help("Copy \(label)")
+                .buttonStyle(.plain)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 3.5)
     }
 
     private func maskedKey(_ key: String) -> String {
         guard key.count > 12 else { return "••••••••" }
         return "\(key.prefix(8))••••\(key.suffix(4))"
     }
-
-    // MARK: - Agent harness
 
     private var agentSnippet: AgentSnippet? {
         model.state?.agentSnippets?[agent]
@@ -174,111 +225,23 @@ struct ConnectView: View {
 
     private var agentDescription: String {
         switch agent {
-        case "dsh": return "DeepSeek Harness (dsh 0.2+) reads this patch from ~/.dsh/cordis.patch.yml. Writing merges with existing entries and keeps a backup."
-        case "claude": return "Point Claude Code at Sparrow's Anthropic-compatible endpoint with the environment variables below."
-        case "codex": return "Configure Codex CLI to use Sparrow as an OpenAI-compatible provider."
-        case "opencode": return "Add the sparrow provider to opencode.json, or launch through the bundled helper."
+        case "dsh": return model.L(
+            "DeepSeek Harness (dsh 0.2+) reads ~/.dsh/cordis.patch.yml. Writing merges with existing entries and keeps a backup.",
+            "DeepSeek Harness (dsh 0.2+) 读取 ~/.dsh/cordis.patch.yml；点击一键写入会安全合并并自动保留备份。"
+        )
+        case "claude": return model.L(
+            "Point Claude Code at Sparrow’s Anthropic-compatible endpoint with the environment variables below.",
+            "使用下方环境变量将 Claude Code 指向 Sparrow 的 Anthropic 兼容接口。"
+        )
+        case "codex": return model.L(
+            "Configure Codex CLI to use Sparrow as a local OpenAI-compatible provider.",
+            "将 Codex CLI 配置为调用本机 Sparrow 的 OpenAI 兼容接口。"
+        )
+        case "opencode": return model.L(
+            "Add the sparrow provider to opencode.json, or launch directly via the CLI command.",
+            "将 sparrow provider 添加到 opencode.json，或直接通过下方 CLI 命令启动。"
+        )
         default: return ""
-        }
-    }
-
-    private var harnessCard: some View {
-        InfoCard(title: "Set Up a Coding Tool", systemImage: "wrench.and.screwdriver") {
-            Picker("Tool", selection: $agent) {
-                Text("DeepSeek Harness").tag("dsh")
-                Text("Claude Code").tag("claude")
-                Text("Codex CLI").tag("codex")
-                Text("OpenCode").tag("opencode")
-            }
-            .pickerStyle(.segmented)
-            Text(agentDescription)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-
-            ScrollView(.vertical) {
-                Text(verbatim: apiKey.isEmpty ? agentText : agentText.replacingOccurrences(of: apiKey, with: "••••••••"))
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-            }
-            .frame(height: 200)
-            .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 10))
-            .clipShape(.rect(cornerRadius: 10))
-
-            if !apiKey.isEmpty {
-                Text("The copied configuration includes your API key.").font(.caption).foregroundStyle(.secondary)
-            }
-            HStack(spacing: 8) {
-                Button {
-                    model.copyToPasteboard(agentText, label: "Copied snippet")
-                } label: {
-                    Label("Copy Snippet", systemImage: "doc.on.doc")
-                }
-                .disabled(agentText.isEmpty)
-
-                if agent == "dsh" {
-                    Button {
-                        confirmSetup = true
-                    } label: {
-                        if isApplying {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Label("Configure dsh…", systemImage: "square.and.arrow.down")
-                        }
-                    }
-                    .disabled(isApplying || !model.panelReady)
-                    .alert("Configure DeepSeek Harness?", isPresented: $confirmSetup) {
-                        Button("Configure") { applyDsh() }
-                        Button("Cancel", role: .cancel) {}
-                    } message: {
-                        Text("Sparrow will update ~/.dsh/cordis.patch.yml and back up the existing configuration.")
-                    }
-                }
-
-                Button {
-                    testConnection()
-                } label: {
-                    if isTesting {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
-                            Text("Testing…")
-                        }
-                    } else {
-                        Label("Test Connection", systemImage: "checkmark.shield")
-                    }
-                }
-                .disabled(isTesting || !model.isUsable)
-
-                Spacer()
-            }
-
-            if let agentMessage {
-                Label(agentMessage, systemImage: agentOK ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .font(.callout)
-                    .foregroundStyle(agentOK ? .green : .red)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if !checks.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 8)], alignment: .leading, spacing: 6) {
-                    ForEach(checks) { check in
-                        HStack(spacing: 5) {
-                            Image(systemName: check.ok == true ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundStyle(check.ok == true ? .green : .red)
-                            Text(check.name ?? "Check")
-                                .font(.caption)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text("\(Int((check.ms ?? 0).rounded())) ms")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        .help(check.detail ?? "")
-                    }
-                }
-            }
         }
     }
 
@@ -290,7 +253,7 @@ struct ConnectView: View {
             agentMessage = result.message
             agentOK = result.ok == true
             if result.ok == true {
-                model.showToast("Wrote ~/.dsh/cordis.patch.yml")
+                model.showToast(model.L("Wrote ~/.dsh/cordis.patch.yml", "已写入 ~/.dsh/cordis.patch.yml"))
             }
             isApplying = false
         }

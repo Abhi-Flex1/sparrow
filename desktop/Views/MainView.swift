@@ -1,295 +1,320 @@
 import SwiftUI
 import AppKit
 
-enum SidebarSection: String, CaseIterable, Identifiable {
-    case chat, monitor, connect
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .chat: return "Chat"
-        case .monitor: return "Monitor"
-        case .connect: return "Connect"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .chat: return "bubble.left.and.bubble.right.fill"
-        case .monitor: return "waveform.path.ecg"
-        case .connect: return "puzzlepiece.extension"
-        }
-    }
-}
-
 struct MainView: View {
     @EnvironmentObject private var model: SparrowModel
-    @State private var search = ""
-    @State private var deleting: Conversation?
+    @Environment(\.colorScheme) private var colorScheme
+    var trafficLightInset: CGFloat = 76
 
-    private var selection: Binding<String?> {
-        Binding {
-            model.section == .chat ? (model.activeConversationID ?? "chat") : model.section.rawValue
-        } set: { value in
-            guard let value else { return }
-            if let section = SidebarSection(rawValue: value) {
-                if section == .chat { model.newChat() }
-                else { model.section = section }
-            } else {
-                model.selectConversation(value)
-            }
-        }
-    }
-
-    private var matches: [Conversation] {
-        model.conversations.filter { chat in
-            search.isEmpty || chat.displayTitle.localizedStandardContains(search)
-                || chat.messages.contains { $0.content.localizedStandardContains(search) }
-        }.sorted { $0.updatedAt > $1.updatedAt }
-    }
-
-    private var onboardingBinding: Binding<Bool> {
-        Binding(
-            get: {
-                model.panelReady && model.state?.needsOnboarding == true && !model.onboardingDismissed
-            },
-            set: { newValue in
-                if !newValue { model.onboardingDismissed = true }
-            }
-        )
+    private var needsOnboarding: Bool {
+        model.panelReady && model.state?.needsOnboarding == true && !model.onboardingDismissed
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: selection) {
-                Label("New Chat", systemImage: "square.and.pencil").tag("chat")
-                ForEach([SidebarSection.monitor, .connect]) { section in
-                    Label(section.title, systemImage: section.symbol).tag(section.rawValue)
+        ZStack {
+            VStack(spacing: 0) {
+                topBar
+                if model.state?.download?.active == true {
+                    DownloadBanner()
                 }
-                if !model.conversations.isEmpty {
-                    Section(search.isEmpty ? "Recent Chats" : "Search Results") {
-                        ForEach(matches) { chat in
-                            Label(chat.displayTitle, systemImage: "bubble.left")
-                                .lineLimit(1)
-                                .tag(chat.id)
-                                .help(chat.displayTitle)
-                                .contextMenu {
-                                    Button("Delete Chat…", role: .destructive) { deleting = chat }
-                                }
+                contentArea
+            }
+            .background(Strata.bg)
+
+            if needsOnboarding {
+                ZStack {
+                    Color.black.opacity(0.46)
+                        .ignoresSafeArea()
+                    OnboardingView()
+                }
+                .transition(.opacity)
+            }
+
+            if model.showingUpdate {
+                ZStack {
+                    Color.black.opacity(0.46)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            if !model.updating { model.showingUpdate = false }
                         }
-                        if matches.isEmpty { Text("No matching chats").foregroundStyle(.secondary) }
-                    }
+                    UpdateView()
                 }
-            }
-            .listStyle(.sidebar)
-            .searchable(text: $search, placement: .sidebar, prompt: "Search Chats")
-            .navigationSplitViewColumnWidth(min: 190, ideal: 230, max: 340)
-            .alert("Delete Chat?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { chat in
-                Button("Delete", role: .destructive) { model.deleteConversation(chat.id) }
-                Button("Cancel", role: .cancel) {}
-            } message: { chat in
-                Text("“\(chat.displayTitle)” will be permanently deleted from this Mac.")
-            }
-            .safeAreaInset(edge: .bottom) {
-                sidebarFooter
-            }
-        } detail: {
-            detailContent
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if model.state?.download?.active == true {
-                        DownloadBanner()
-                            .environmentObject(model)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                }
-                .animation(.easeInOut(duration: 0.2), value: model.state?.download?.active)
-        }
-        .navigationSplitViewStyle(.balanced)
-        .navigationTitle(model.section == .chat ? model.activeConversation?.displayTitle ?? "Sparrow" : model.section.title)
-        .onChange(of: model.composeRequest) { search = "" }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                StatusToolbarMenu()
-                    .environmentObject(model)
+                .transition(.opacity)
             }
         }
-        .sheet(isPresented: onboardingBinding) {
-            OnboardingView()
-                .environmentObject(model)
-        }
-        .sheet(isPresented: $model.showingUpdate) { UpdateView() }
         .overlay(alignment: .bottom) {
             if let toast = model.toast {
                 ToastView(message: toast)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.18), value: model.toast)
+        .animation(.easeOut(duration: 0.16), value: model.toast)
+        .animation(.easeOut(duration: 0.16), value: model.showingUpdate)
+        .animation(.easeOut(duration: 0.16), value: needsOnboarding)
     }
 
-    @ViewBuilder
-    private var detailContent: some View {
-        if model.panelError != nil && !model.panelReady {
-            ContentUnavailableView {
-                Label("Sparrow Could Not Start", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(model.panelError ?? "The local panel did not start.")
-            } actions: {
-                Button("Retry") {
-                    model.retryStartup()
+    // MARK: - Strata Top Bar
+
+    private var topBar: some View {
+        ZStack {
+            WindowDragArea()
+            HStack(spacing: 16) {
+                // Brand + RAM badge
+                HStack(spacing: 8) {
+                    Text("Sparrow")
+                        .font(.system(size: 19, weight: .heavy))
+                        .tracking(-0.3)
+                        .foregroundStyle(Strata.text)
+                    StrataBadge(text: "\(model.totalRamGB)GB")
                 }
+
+                // Segmented tab bar (Chat | Monitor | Settings)
+                HStack(spacing: 2) {
+                    tabButton(.chat, icon: "bubble.left", label: model.L("Chat", "对话"))
+                    tabButton(.monitor, icon: "waveform.path.ecg", label: model.L("Monitor", "监控"))
+                    tabButton(.settings, icon: "info.circle", label: model.L("Settings", "设置与关于"), showDot: model.hasVisibleUpdate)
+                }
+                .padding(4)
+                .background(Strata.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Strata.line, lineWidth: 1)
+                )
+
+                Spacer(minLength: 12)
+
+                // Phase status pill
+                PhaseBadge(phase: model.phase, lang: model.lang)
+
+                // Primary Load / Unload button
+                if model.canUnload {
+                    Button(model.L("Unload", "卸载")) {
+                        model.toggleLoad()
+                    }
+                    .buttonStyle(StrataSecondaryButtonStyle())
+                    .disabled(!model.canToggleLoad)
+                } else {
+                    Button(model.L("Load", "加载")) {
+                        model.toggleLoad()
+                    }
+                    .buttonStyle(StrataPrimaryButtonStyle())
+                    .disabled(!model.canToggleLoad)
+                }
+
+                // Language switcher
+                Button {
+                    model.toggleLanguage()
+                } label: {
+                    Text(model.lang == .zh ? "EN" : "中文")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Strata.muted)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .background(Strata.bg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Strata.line, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(model.L("Switch to Chinese", "切换为英文"))
+
+                // Theme toggle icon
+                Button {
+                    model.cycleTheme(currentIsDark: colorScheme == .dark)
+                } label: {
+                    Image(systemName: colorScheme == .dark ? "sun.max" : "moon")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Strata.muted)
+                        .frame(width: 32, height: 32)
+                        .background(Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help(model.L("Toggle Light / Dark theme", "切换浅色 / 深色主题"))
             }
-        } else if !model.panelReady {
-            VStack(spacing: 14) {
-                ProgressView()
-                    .controlSize(.large)
-                Text("Starting Sparrow…")
-                    .font(.headline)
-                Text("Launching the local engine control panel")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            switch model.section {
-            case .chat:
-                ChatView()
-                    .environmentObject(model)
-            case .monitor:
-                MonitorView()
-                    .environmentObject(model)
-            case .connect:
-                ConnectView()
-                    .environmentObject(model)
-            }
+            .padding(.leading, trafficLightInset)
+            .padding(.trailing, 16)
+        }
+        .frame(height: 58)
+        .background(Strata.card)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Strata.line).frame(height: 1)
         }
     }
 
-    private var sidebarFooter: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "cpu").font(.title2).foregroundStyle(.secondary)
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(model.shortModelName).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                HStack(spacing: 5) {
-                    Circle().fill(model.phase.color).frame(width: 6, height: 6)
-                    Text(model.panelReady ? model.phase.title : "Connecting…").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: 0)
-            SettingsLink { Label("Settings", systemImage: "gearshape") }
-                .labelStyle(.iconOnly).buttonStyle(.borderless).help("Settings (⌘,)")
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 16)
-        .help(model.shortModelName)
-    }
-}
-
-struct StatusToolbarMenu: View {
-    @EnvironmentObject private var model: SparrowModel
-
-    var body: some View {
-        Menu {
-            Text(model.shortModelName)
-            Button(model.canUnload ? "Unload Model" : "Load Model",
-                   systemImage: model.canUnload ? "stop.fill" : "play.fill") { model.toggleLoad() }
-                .disabled(!model.canToggleLoad || model.isSending)
-            Divider()
-            if let status = model.state?.status {
-                if let current = status.currentMib, let limit = status.limitMib {
-                    Button(String(format: "Memory: %.2f / %.1f GB", current / 1024, limit / 1024)) {}
-                        .disabled(true)
-                }
-                if let slots = status.slots, let experts = status.experts, experts > 0 {
-                    Button("Resident experts: \(Int(slots)) / \(Int(experts))") {}
-                        .disabled(true)
-                }
-            }
-            if let error = model.state?.engine?.error, !error.isEmpty {
-                Divider()
-                Button(error) {}
-                    .disabled(true)
-            }
-            Divider()
-            Button("Copy API URL") {
-                model.copyToPasteboard(model.apiBaseURLString, label: "Copied API URL")
-            }
-            Button("Refresh") {
-                Task { await model.refreshStateOnce() }
-            }
+    private func tabButton(_ target: AppTab, icon: String, label: String, showDot: Bool = false) -> some View {
+        let active = model.tab == target
+        return Button {
+            model.tab = target
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: model.phase.symbol)
-                    .foregroundStyle(model.phase.color)
-                Text(model.phase.title)
-                    .font(.callout.weight(.medium))
-                if model.isSending {
-                    ProgressView()
-                        .controlSize(.mini)
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .medium))
+                Text(label)
+                    .font(.system(size: 13.5, weight: active ? .semibold : .regular))
+                if showDot {
+                    Circle()
+                        .fill(Strata.accent)
+                        .frame(width: 6.5, height: 6.5)
                 }
             }
-            .padding(.horizontal, 6)
+            .foregroundStyle(active ? Strata.text : Strata.muted)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(active ? Strata.card : .clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(active ? Strata.line : .clear, lineWidth: 1)
+            )
+            .shadow(color: (active && colorScheme == .light) ? .black.opacity(0.04) : .clear, radius: 2, y: 1)
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help("Engine status and quick actions")
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Main Content
+
+    @ViewBuilder
+    private var contentArea: some View {
+        if !model.panelReady {
+            startupView
+        } else {
+            switch model.tab {
+            case .chat:
+                ChatView()
+            case .monitor:
+                MonitorView()
+            case .settings:
+                SettingsView()
+            }
+        }
+    }
+
+    private var startupView: some View {
+        VStack(spacing: 14) {
+            if let error = model.panelError {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 36))
+                    .foregroundStyle(Strata.warn)
+                Text(model.L("Unable to start Sparrow", "无法启动 Sparrow"))
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(Strata.text)
+                Text(error)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Strata.muted)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 460)
+                    .textSelection(.enabled)
+                Button(model.L("Retry", "重试")) { model.retryStartup() }
+                    .buttonStyle(StrataPrimaryButtonStyle())
+            } else {
+                ProgressView()
+                    .controlSize(.large)
+                Text(model.L("Starting Sparrow…", "正在启动 Sparrow…"))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Strata.text)
+                Text(model.L("Launching local service on this Mac.", "正在本机启动本地服务。"))
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Strata.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Strata.bg)
     }
 }
+
+// MARK: - Live Model Download Banner (exact Strata style)
 
 struct DownloadBanner: View {
     @EnvironmentObject private var model: SparrowModel
 
     var body: some View {
-        if let download = model.state?.download, download.active == true {
-            let percent = max(0, min(100, download.percent ?? 0))
-            let done = (download.doneBytes ?? 0) / 1_000_000_000
-            let total = (download.totalBytes ?? 0) / 1_000_000_000
-            let speed = (download.speedBps ?? 0) / 1_000_000
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline) {
-                    Label("Downloading Model", systemImage: "arrow.down.circle.fill")
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(.tint)
-                    Text(download.repo ?? model.shortModelName)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer()
-                    Button("Cancel Download") {
-                        model.cancelDownload()
+        if let dl = model.state?.download, dl.active == true {
+            let pct = max(0, min(100, dl.percent ?? 0))
+            let done = dl.doneBytes ?? 0
+            let total = dl.totalBytes ?? 0
+            let speed = dl.speedBps ?? 0
+            let eta = dl.etaS
+
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .center, spacing: 12) {
+                        HStack(spacing: 7) {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .foregroundStyle(Strata.accent)
+                            Text(model.L(
+                                "Downloading \(dl.repo ?? "model")",
+                                "正在下载 \(dl.repo ?? "模型")"
+                            ))
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(Strata.text)
+                            .lineLimit(1)
+                        }
+                        Spacer()
+                        HStack(spacing: 8) {
+                            if total > 0 {
+                                Text("\(Fmt.gb(done)) / \(Fmt.gb(total)) · \(String(format: "%.1f%%", pct))")
+                            } else {
+                                Text(model.L("Preparing download…", "正在准备下载…"))
+                            }
+                            if speed > 0 {
+                                Text(String(format: "· %.1f MB/s", speed / 1_048_576))
+                            }
+                            if let eta, eta > 0 {
+                                Text("· \(model.L("ETA", "剩余")) \(Fmt.duration(eta))")
+                            }
+                        }
+                        .font(.system(size: 12.5).monospacedDigit())
+                        .foregroundStyle(Strata.muted)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .tint(.red)
+
+                    // Strata pill track
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Strata.bg)
+                                .overlay(Capsule().strokeBorder(Strata.line, lineWidth: 1))
+                            Capsule()
+                                .fill(Strata.accent)
+                                .frame(width: max(6, geo.size.width * CGFloat(pct / 100.0)))
+                        }
+                    }
+                    .frame(height: 8)
+
+                    HStack(spacing: 12) {
+                        HStack(spacing: 6) {
+                            Text(model.L("Download too slow? Grab manually:", "下载较慢？可手动下载："))
+                                .foregroundStyle(Strata.muted)
+                            Link("Hugging Face", destination: URL(string: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF")!)
+                                .foregroundStyle(Strata.accent)
+                                .fontWeight(.semibold)
+                            Text("·").foregroundStyle(Strata.faint)
+                            Link(
+                                model.L("ModelScope", "ModelScope（国内直连）"),
+                                destination: URL(string: "https://modelscope.cn/models/unsloth/Qwen4-35B-A3B-GGUF")!
+                            )
+                            .foregroundStyle(Strata.accent)
+                            .fontWeight(.semibold)
+                            Text("·").foregroundStyle(Strata.faint)
+                            Text(model.L("Cancelling deletes incomplete files automatically.", "取消后会自动清理未完成的残留文件。"))
+                                .foregroundStyle(Strata.muted)
+                        }
+                        .font(.system(size: 12))
+                        Spacer()
+                        Button(model.L("Cancel Download", "取消下载")) {
+                            model.cancelDownload()
+                        }
+                        .buttonStyle(StrataDangerButtonStyle(compact: true))
+                    }
                 }
-                ProgressView(value: percent, total: 100)
-                    .progressViewStyle(.linear)
-                HStack(spacing: 12) {
-                    if total > 0 {
-                        Text(String(format: "%.2f / %.2f GB (%.0f%%)", done, total, percent))
-                    } else {
-                        Text("Connecting to Hugging Face…")
-                    }
-                    if speed > 0.05 {
-                        Text(String(format: "· %.1f MB/s", speed))
-                    }
-                    if let eta = download.etaS, eta > 0 {
-                        Text("· ETA \(Fmt.duration(eta))")
-                    }
-                    Spacer()
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(.bar)
-            .overlay(alignment: .bottom) {
-                Divider()
+                .frame(maxWidth: 1150)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
+                .background(Strata.card)
+                Rectangle().fill(Strata.line).frame(height: 1)
             }
         }
     }

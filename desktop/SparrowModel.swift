@@ -5,17 +5,19 @@ import UniformTypeIdentifiers
 enum RunPhase: String {
     case unloaded, loading, unloading, error, idle, queued, reading, generating, offline
 
-    var title: String {
+    var title: String { title(lang: .en) }
+
+    func title(lang: AppLang) -> String {
         switch self {
-        case .unloaded: return "Unloaded"
-        case .loading: return "Loading…"
-        case .unloading: return "Unloading…"
-        case .error: return "Error"
-        case .idle: return "Ready"
-        case .queued: return "Queued"
-        case .reading: return "Prefilling…"
-        case .generating: return "Generating…"
-        case .offline: return "Panel offline"
+        case .unloaded: return lang == .zh ? "未加载" : "Unloaded"
+        case .loading: return lang == .zh ? "加载中…" : "Loading…"
+        case .unloading: return lang == .zh ? "卸载中…" : "Unloading…"
+        case .error: return lang == .zh ? "异常" : "Error"
+        case .idle: return lang == .zh ? "就绪" : "Ready"
+        case .queued: return lang == .zh ? "排队中" : "Queued"
+        case .reading: return lang == .zh ? "读取中…" : "Prefilling…"
+        case .generating: return lang == .zh ? "生成中…" : "Generating…"
+        case .offline: return lang == .zh ? "面板离线" : "Panel offline"
         }
     }
 }
@@ -34,16 +36,32 @@ final class SparrowModel: ObservableObject {
 
     // Panel connection
     @Published var state: PanelState?
+    @Published var updateDetail: UpdateDetail?
     @Published var panelReady = false
     @Published var panelOnline = false
     @Published var panelError: String?
     @Published var logs: [String] = []
     @Published var toast: String?
 
+    // UI Preferences (Strata)
+    @Published var lang: AppLang {
+        didSet { UserDefaults.standard.set(lang.rawValue, forKey: "sparrowNativeLang") }
+    }
+    @Published var theme: AppTheme {
+        didSet { UserDefaults.standard.set(theme.rawValue, forKey: "sparrowNativeTheme") }
+    }
+    @Published var tab: AppTab = .chat
+    @Published var sidebarCollapsed: Bool {
+        didSet { UserDefaults.standard.set(sidebarCollapsed, forKey: "sparrowNativeSidebarCollapsed") }
+    }
+
+    // Shared settings draft so top-right Load auto-saves dirty edits (Issue #3)
+    @Published var settingsDraft = SettingsDraft()
+    @Published var settingsDirty = false
+
     // Chat
     @Published var conversations: [Conversation] = []
     @Published var activeConversationID: String?
-    @Published var section: SidebarSection = .chat
     @Published var draftText = ""
     @Published var composeRequest = UUID()
     @Published var pendingAttachments: [ChatAttachment] = []
@@ -67,6 +85,10 @@ final class SparrowModel: ObservableObject {
     private var bootstrapped = false
     private var toastToken = 0
 
+    func L(_ en: String, _ zh: String) -> String {
+        lang == .zh ? zh : en
+    }
+
     private var appSupportURL: URL {
         if Bundle.main.bundleIdentifier == nil,
            let path = ProcessInfo.processInfo.environment["SPARROW_DATA_DIR"] {
@@ -84,6 +106,12 @@ final class SparrowModel: ObservableObject {
     }
 
     private init() {
+        let savedLang = UserDefaults.standard.string(forKey: "sparrowNativeLang")
+        lang = AppLang(rawValue: savedLang ?? "") ?? .en
+        let savedTheme = UserDefaults.standard.string(forKey: "sparrowNativeTheme")
+        theme = AppTheme(rawValue: savedTheme ?? "") ?? .auto
+        sidebarCollapsed = UserDefaults.standard.bool(forKey: "sparrowNativeSidebarCollapsed")
+
         if let data = UserDefaults.standard.data(forKey: "sparrowNativeChatSettings"),
            let decoded = try? JSONDecoder().decode(ChatSettings.self, from: data) {
             chatSettings = decoded
@@ -93,13 +121,28 @@ final class SparrowModel: ObservableObject {
         loadConversations()
     }
 
+    func toggleLanguage() {
+        lang = (lang == .zh) ? .en : .zh
+    }
+
+    func cycleTheme(currentIsDark: Bool) {
+        switch theme {
+        case .auto: theme = currentIsDark ? .light : .dark
+        case .light: theme = .dark
+        case .dark: theme = .light
+        }
+    }
+
     // MARK: - Panel lifecycle
 
     func bootstrap() {
         guard !bootstrapped else { return }
         bootstrapped = true
         guard locateRuntimeDir() else {
-            panelError = "Sparrow runtime directory not found inside the app bundle."
+            panelError = L(
+                "Sparrow runtime directory not found inside the app bundle.",
+                "未在 App 包内找到 Sparrow 运行时目录。"
+            )
             return
         }
         startPanelProcess()
@@ -238,6 +281,7 @@ final class SparrowModel: ObservableObject {
                let initial = try? PanelClient.decoder.decode(PanelState.self, from: data) {
                 panelClient = PanelClient(baseURL: base)
                 state = initial
+                syncDraftIfClean(from: initial)
                 panelReady = true
                 panelOnline = true
                 startPolling()
@@ -254,9 +298,20 @@ final class SparrowModel: ObservableObject {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                if let self { await self.refreshStateOnce() }
+                if let self {
+                    await self.refreshStateOnce()
+                    if self.showingUpdate || self.state?.update?.state == "downloading" || self.state?.update?.state == "checking" {
+                        await self.refreshUpdateDetail()
+                    }
+                }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
+        }
+    }
+
+    func syncDraftIfClean(from st: PanelState) {
+        if !settingsDirty, let s = st.settings {
+            settingsDraft = SettingsDraft(s)
         }
     }
 
@@ -265,15 +320,23 @@ final class SparrowModel: ObservableObject {
         do {
             let newState = try await client.fetchState()
             state = newState
+            syncDraftIfClean(from: newState)
             panelOnline = true
             panelError = nil
         } catch {
             panelOnline = false
             if panelProcess?.isRunning == false {
-                panelError = "The local service stopped unexpectedly."
+                panelError = L("The local service stopped unexpectedly.", "本地服务意外停止。")
                 pollTask?.cancel()
                 panelReady = false
             }
+        }
+    }
+
+    func refreshUpdateDetail() async {
+        guard let client = panelClient else { return }
+        if let detail = try? await client.fetchUpdateDetail() {
+            updateDetail = detail
         }
     }
 
@@ -324,6 +387,16 @@ final class SparrowModel: ObservableObject {
         return state?.engine?.state == "ready" || externalEngine
     }
 
+    var totalRamGB: Int {
+        let mib = state?.host?.totalMib ?? 16384
+        return max(8, Int((mib / 1024.0).rounded()))
+    }
+
+    var hasVisibleUpdate: Bool {
+        guard let u = state?.update else { return false }
+        return u.hasUpdate && !u.isSkipped
+    }
+
     var shortModelName: String {
         let raw = state?.apiModel ?? state?.model ?? "Qwen4-35B-A3B"
         return raw.split(separator: "/").last.map(String.init) ?? raw
@@ -333,8 +406,23 @@ final class SparrowModel: ObservableObject {
         state?.engine?.config?.port ?? state?.settings?.port ?? 8000
     }
 
+    var apiBindHost: String {
+        let h = state?.engine?.config?.host ?? state?.settings?.host ?? "127.0.0.1"
+        return h.isEmpty ? "127.0.0.1" : h
+    }
+
+    var isLanExposed: Bool {
+        apiBindHost != "127.0.0.1" && apiBindHost != "localhost"
+    }
+
     var apiBaseURLString: String { "http://127.0.0.1:\(apiPort)/v1" }
     var apiRootURLString: String { "http://127.0.0.1:\(apiPort)" }
+
+    var lanOpenAIURLString: String? {
+        guard isLanExposed else { return nil }
+        let ip = (apiBindHost == "0.0.0.0" || apiBindHost == "::") ? (state?.lanIp ?? apiBindHost) : apiBindHost
+        return "http://\(ip):\(apiPort)/v1"
+    }
 
     var menuBarTitle: String {
         guard let state else { return "" }
@@ -342,50 +430,72 @@ final class SparrowModel: ObservableObject {
             return "\(Int((state.download?.percent ?? 0).rounded()))%"
         }
         switch phase {
-        case .loading: return "Loading…"
-        case .unloading: return "Unloading"
-        case .error: return "Error"
-        case .reading: return "Prefill"
-        case .generating: return "Generating"
-        case .queued: return "Queued"
-        case .idle: return "Ready"
+        case .loading: return L("Loading…", "加载中")
+        case .unloading: return L("Unloading", "卸载中")
+        case .error: return L("Error", "异常")
+        case .reading: return L("Prefill", "读取")
+        case .generating: return L("Generating", "生成")
+        case .queued: return L("Queued", "排队")
+        case .idle: return L("Ready", "就绪")
         default: return ""
         }
     }
 
     var statusSummary: String {
-        guard let state else { return "Starting local panel…" }
+        guard let state else { return L("Starting local panel…", "正在启动本地面板…") }
         switch phase {
-        case .unloaded: return "Engine is not loaded."
+        case .unloaded: return L("Engine is not loaded.", "引擎未加载。")
         case .loading:
             if let a = state.engine?.attempts?.last {
-                return "Starting: attempt \(state.engine?.attempts?.count ?? 1), budget \(a.budget ?? "—"), reclaimable \(Fmt.mib(a.reclaimableBefore ?? 0)) MiB"
+                return L(
+                    "Starting: attempt \(state.engine?.attempts?.count ?? 1), budget \(a.budget ?? "—"), reclaimable \(Fmt.mib(a.reclaimableBefore ?? 0)) MiB",
+                    "启动中：第 \(state.engine?.attempts?.count ?? 1) 次尝试，预算 \(a.budget ?? "—")，可回收 \(Fmt.mib(a.reclaimableBefore ?? 0)) MiB"
+                )
             }
-            return "Starting engine…"
-        case .unloading: return "Unloading engine…"
-        case .error: return state.engine?.error ?? "Engine error"
+            return L("Starting engine…", "正在启动引擎…")
+        case .unloading: return L("Unloading engine…", "正在卸载引擎…")
+        case .error: return state.engine?.error ?? L("Engine error", "引擎异常")
         case .reading:
             if let a = state.engine?.active {
-                let cached = (a.cached ?? 0) > 0 ? " (\(Fmt.number(a.cached ?? 0)) cached)" : ""
+                let cached = (a.cached ?? 0) > 0 ? " (\(Fmt.number(a.cached ?? 0)) \(L("cached", "命中缓存")))" : ""
                 let secs = Date().timeIntervalSince1970 - (a.since ?? Date().timeIntervalSince1970)
-                return "Prefilling \(Fmt.number(a.input ?? 0)) tokens\(cached) · \(Int(max(0, secs)))s elapsed"
+                return L(
+                    "Prefilling \(Fmt.number(a.input ?? 0)) tokens\(cached) · \(Int(max(0, secs)))s elapsed",
+                    "正在读取 \(Fmt.number(a.input ?? 0)) tokens\(cached) · 已用 \(Int(max(0, secs)))s"
+                )
             }
-            return "Prefilling…"
+            return L("Prefilling…", "正在读取提示词…")
         case .generating:
             if let a = state.engine?.active {
-                return "Generating · \(Fmt.number(a.input ?? 0)) token prompt"
+                return L(
+                    "Generating · \(Fmt.number(a.input ?? 0)) token prompt",
+                    "正在生成 · 提示词 \(Fmt.number(a.input ?? 0)) tokens"
+                )
             }
-            return "Generating response…"
+            return L("Generating response…", "正在生成回复…")
         case .queued:
-            return "\(Int(state.status?.queued ?? 0)) queued"
+            return L("\(Int(state.status?.queued ?? 0)) queued", "\(Int(state.status?.queued ?? 0)) 个请求排队中")
         case .idle:
-            return externalEngine ? "Connected to an external Sparrow engine." : "Ready for requests."
+            return externalEngine
+                ? L("Connected to an external Sparrow engine.", "已连接到外部运行的 Sparrow 引擎。")
+                : L("Ready for requests.", "已就绪，可接收对话和 API 请求。")
         case .offline:
-            return "Local panel is offline."
+            return L("Local panel is offline.", "本地面板离线。")
         }
     }
 
-    // MARK: - Engine actions
+    // MARK: - Engine & Update actions
+
+    func openUpdateModal(checkIfIdle: Bool = false) {
+        showingUpdate = true
+        updateError = nil
+        Task {
+            await refreshUpdateDetail()
+            if checkIfIdle, let st = state?.update?.state, st == "idle" || st == "up_to_date" || st == "error" {
+                updateAction("check")
+            }
+        }
+    }
 
     func updateAction(_ action: String, payload: [String: Any] = [:]) {
         guard let client = panelClient, !updating else { return }
@@ -396,12 +506,13 @@ final class SparrowModel: ObservableObject {
             do {
                 let result = try await client.post("/api/update/\(action)", json: payload)
                 guard result.ok == true else {
-                    updateError = result.message ?? "Couldn’t complete the update."
+                    updateError = result.message ?? L("Couldn’t complete the update.", "更新操作未能完成。")
                     return
                 }
                 if action == "install" { NSApp.terminate(nil); return }
                 if action == "skip" { showingUpdate = false }
                 await refreshStateOnce()
+                await refreshUpdateDetail()
             } catch { updateError = error.localizedDescription }
         }
     }
@@ -422,6 +533,12 @@ final class SparrowModel: ObservableObject {
         guard panelClient != nil, canToggleLoad else { return }
         let unload = canUnload
         Task {
+            if !unload && settingsDirty {
+                let res = await loadWithDraft(settingsDraft)
+                if res.ok == true { settingsDirty = false }
+                if let message = res.message { showToast(message) }
+                return
+            }
             do {
                 let result = try await panelClient!.post(unload ? "/api/unload" : "/api/load")
                 if let message = result.message { showToast(message) }
@@ -445,12 +562,23 @@ final class SparrowModel: ObservableObject {
         }
     }
 
-    func saveSettings(_ draft: SettingsDraft) async -> APIResult {
-        guard let client = panelClient else {
-            return APIResult(ok: false, message: "Panel is not ready.", cleanedBytes: nil, checks: nil, path: nil, cancelled: nil, summaryEn: nil, warn: nil, mmproj: nil)
+    func inspectPath(kind: String, path: String) async -> APIResult {
+        guard let client = panelClient else { return failedResultMessage("Panel is not ready.") }
+        do {
+            return try await client.inspectPath(kind: kind, path: path)
+        } catch {
+            return failedResult(error)
         }
+    }
+
+    func saveSettings(_ draft: SettingsDraft) async -> APIResult {
+        guard let client = panelClient else { return failedResultMessage("Panel is not ready.") }
         do {
             let result = try await client.post("/api/settings", json: draft.payload())
+            if result.ok == true {
+                settingsDraft = draft
+                settingsDirty = false
+            }
             await refreshStateOnce()
             return result
         } catch {
@@ -463,6 +591,10 @@ final class SparrowModel: ObservableObject {
         let endpoint = canUnload ? "/api/reload" : "/api/load"
         do {
             let result = try await client.post(endpoint, json: draft.payload(), timeout: 180)
+            if result.ok == true {
+                settingsDraft = draft
+                settingsDirty = false
+            }
             await refreshStateOnce()
             return result
         } catch {
@@ -474,7 +606,10 @@ final class SparrowModel: ObservableObject {
         guard let client = panelClient else { return failedResultMessage("Panel is not ready.") }
         do {
             let result = try await client.post(loadNow ? "/api/load" : "/api/settings", json: payload, timeout: 180)
-            if result.ok == true { onboardingDismissed = true }
+            if result.ok == true {
+                onboardingDismissed = true
+                settingsDirty = false
+            }
             await refreshStateOnce()
             return result
         } catch {
@@ -505,14 +640,18 @@ final class SparrowModel: ObservableObject {
     }
 
     private func failedResultMessage(_ message: String) -> APIResult {
-        APIResult(ok: false, message: message, cleanedBytes: nil, checks: nil, path: nil, cancelled: nil, summaryEn: nil, warn: nil, mmproj: nil)
+        APIResult(
+            ok: false, message: message, cleanedBytes: nil, checks: nil, path: nil,
+            cancelled: nil, summaryEn: nil, summaryZh: nil, warn: nil,
+            permissionDenied: nil, mmproj: nil, draft: nil
+        )
     }
 
-    func copyToPasteboard(_ value: String, label: String = "Copied") {
+    func copyToPasteboard(_ value: String, label: String? = nil) {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(value, forType: .string)
-        showToast(label)
+        showToast(label ?? L("Copied", "已复制"))
     }
 
     // MARK: - Conversations
@@ -597,14 +736,14 @@ final class SparrowModel: ObservableObject {
     }
 
     func newChat() {
-        section = .chat
+        tab = .chat
         composeRequest = UUID()
         switchDraft(to: nil)
         saveConversations()
     }
 
     func selectConversation(_ id: String) {
-        section = .chat
+        tab = .chat
         if id == activeConversationID { return }
         switchDraft(to: id)
         saveConversations()
@@ -639,11 +778,11 @@ final class SparrowModel: ObservableObject {
             let values = try? url.resourceValues(forKeys: [.fileSizeKey])
             let size = Double(values?.fileSize ?? 0)
             if size > 20 * 1024 * 1024 {
-                showToast("\(name): file exceeds 20 MB")
+                showToast("\(name): \(L("file exceeds 20 MB", "文件超过 20 MB"))")
                 continue
             }
             guard let data = try? Data(contentsOf: url) else {
-                showToast("\(name): cannot read file")
+                showToast("\(name): \(L("cannot read file", "无法读取文件"))")
                 continue
             }
             let ext = url.pathExtension.lowercased()
@@ -662,13 +801,13 @@ final class SparrowModel: ObservableObject {
                 let hasNUL = data.prefix(8192).contains(0)
                 if isText || (size <= 2 * 1024 * 1024 && !hasNUL) {
                     if hasNUL {
-                        showToast("\(name): unsupported file type")
+                        showToast("\(name): \(L("unsupported file type", "不支持的文件类型"))")
                         continue
                     }
                     let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
                     pendingAttachments.append(ChatAttachment(name: name, kind: "text", mime: type?.preferredMIMEType ?? "text/plain", size: size, text: text, dataUrl: nil))
                 } else {
-                    showToast("\(name): unsupported file type")
+                    showToast("\(name): \(L("unsupported file type", "不支持的文件类型"))")
                 }
             }
         }
@@ -723,7 +862,7 @@ final class SparrowModel: ObservableObject {
         let attachments = pendingAttachments
         guard !text.isEmpty || !attachments.isEmpty else { return }
         guard isUsable else {
-            showToast("Load the model before chatting.")
+            showToast(L("Load the model before chatting.", "请先加载模型再开始对话。"))
             return
         }
         guard panelClient != nil else { return }
@@ -888,7 +1027,10 @@ final class SparrowModel: ObservableObject {
 
         let endDate = Date()
         if !cancelled && errorMessage == nil && assistantContent.isEmpty && assistantReasoning.isEmpty {
-            errorMessage = "The model returned an empty response. Try sending your message again."
+            errorMessage = L(
+                "The model returned an empty response. Try sending your message again.",
+                "模型返回了空内容，请重试发送。"
+            )
         }
         let completionTokens = usage?.completionTokens
         let ttft = firstTokenDate.map { $0.timeIntervalSince(start) }
@@ -903,9 +1045,9 @@ final class SparrowModel: ObservableObject {
         if let ttft { metaParts.append(String(format: "TTFT %.1fs", ttft)) }
         if let tps { metaParts.append(String(format: "%.1f tok/s", tps)) }
         if cancelled {
-            metaParts.append("Stopped")
+            metaParts.append(L("Stopped", "已停止"))
         } else if finishReason == "length" {
-            metaParts.append("Hit limit")
+            metaParts.append(L("Hit limit", "达到长度上限"))
         }
 
         guard let ci = conversations.firstIndex(where: { $0.id == convID }),
